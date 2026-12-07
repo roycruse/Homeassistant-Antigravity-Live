@@ -493,15 +493,16 @@
         src.connect(playGain || playCtx.destination);
 
         const now = playCtx.currentTime;
-        if (nextPlayTime < now + 0.02) nextPlayTime = now + 0.04;
+        if (nextPlayTime < now) nextPlayTime = now + 0.12;
         src.start(nextPlayTime);
         nextPlayTime += audioBuf.duration;
 
         activeSources.push(src);
-        const speakHint = getEchoMode() === "speaker"
+        const isSpeaker = getEchoMode() === "speaker";
+        const speakHint = isSpeaker
           ? "AGY is speaking (tap orb to interrupt)"
           : "AGY is speaking (interrupt anytime)";
-        setStatus(speakHint, "live", "speaking", "Speaking");
+        setStatus(speakHint, "live", "speaking", isSpeaker ? "Tap to interrupt" : "Speaking");
         src.onended = () => {
           activeSources = activeSources.filter((s) => s !== src);
           if (activeSources.length === 0) {

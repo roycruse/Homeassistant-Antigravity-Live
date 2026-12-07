@@ -5,6 +5,12 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.2.1] - 2026-12-07
+
+### Fixed
+- **Smoother Audio Playback (Jitter Buffer):** Widened the WebAudio 24 kHz playback jitter buffer from 20–40 ms to 120 ms (resetting only on true underruns) to eliminate micro-stutters from normal network jitter.
+- **Speakerphone Orb Label:** Updated the orb label during active speech to display **"Tap to interrupt"** in Speakerphone mode instead of always showing "Speaking".
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
