@@ -137,14 +137,16 @@
     }
     .msg.typing {
       align-self: flex-start;
+      flex: 0 0 auto;
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(255, 255, 255, 0.10);
       display: inline-flex;
       align-items: flex-start;
       gap: 10px;
       padding: 11px 16px;
-      min-height: 20px;
+      min-height: 58px;
       max-width: 88%;
+      margin-bottom: 6px;
     }
     .typing-dots {
       display: inline-flex;
@@ -164,11 +166,13 @@
     .typing-dot:nth-child(3) { animation-delay: 0.4s; }
     .typing-thought-wrap {
       overflow: hidden;
-      max-height: 58px;
+      height: 58px;
+      min-height: 58px;
       display: flex;
       flex-direction: column;
       justify-content: flex-end;
       gap: 2px;
+      min-width: 0;
     }
     .typing-thought {
       font-size: 12.5px;
@@ -581,7 +585,9 @@
         while (wrap.children.length > 3) {
           wrap.removeChild(wrap.firstChild);
         }
-        transcriptEl.scrollTop = transcriptEl.scrollHeight;
+        requestAnimationFrame(() => {
+          transcriptEl.scrollTop = transcriptEl.scrollHeight;
+        });
       }
 
       function showTypingBubble(toolName) {

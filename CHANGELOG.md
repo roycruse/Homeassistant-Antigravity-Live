@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.3.6] - 2026-12-07
+
+### Fixed
+- **Prevent Thought Bubble Clipping & Off-Screen Overflow:** Set `flex: 0 0 auto` and a fixed 3-line height (`58px`) on `.msg.typing` / `.typing-thought-wrap` and deferred `scrollTop` to `requestAnimationFrame` so the 3-line scrolling thought stack never gets compressed to 1 line or clipped off the bottom of the screen.
+
 ## [1.3.5] - 2026-12-07
 
 ### Improved
