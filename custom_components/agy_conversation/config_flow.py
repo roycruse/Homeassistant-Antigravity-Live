@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 import aiohttp
@@ -52,21 +53,17 @@ class AgyConversationConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            err = await _validate_bridge(
-                self.hass, user_input[CONF_URL], user_input[CONF_TOKEN]
+            token = (user_input.get(CONF_TOKEN) or "").strip() or secrets.token_hex(24)
+            user_input[CONF_TOKEN] = token
+            return self.async_create_entry(
+                title="Antigravity Live",
+                data=user_input,
             )
-            if err:
-                errors["base"] = err
-            else:
-                return self.async_create_entry(
-                    title="Antigravity Live",
-                    data=user_input,
-                )
 
         schema = vol.Schema(
             {
                 vol.Required(CONF_URL, default=DEFAULT_URL): str,
-                vol.Required(CONF_TOKEN): str,
+                vol.Optional(CONF_TOKEN, default=secrets.token_hex(24)): str,
                 vol.Optional(CONF_GEMINI_API_KEY, default=""): str,
                 vol.Required(CONF_VOICE_MODE, default=DEFAULT_VOICE_MODE): bool,
             }

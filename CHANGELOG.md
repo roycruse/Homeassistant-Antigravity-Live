@@ -5,6 +5,20 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.1.0] - 2026-12-07
+
+### Added
+- **Home Assistant Sidebar Panel (`Antigravity Live`):** Built-in custom panel (`panel.js`) featuring:
+  - **One-Time Phone Pairing Links & Offline QR Codes:** Authenticated `POST /api/agy_live/pair/create` and single-use `POST /api/agy_live/pair/claim` endpoints (5-minute TTL) with a zero-dependency offline SVG QR code generator and automatic token claiming in `/agy-live?pair=<code>`.
+  - **Live System Health Dashboard:** Authenticated `GET /api/agy_live/status` endpoint displaying real-time status checks for Gemini API key, local AGY bridge connectivity, HTTPS external URL, and `/config/AGENTS.md` project memory.
+  - **Pre-Filled One-Line Bridge Setup Command:** Collapsible copyable Terminal & SSH install command pre-populated with the integration's bridge token.
+  - **One-Click Auto-Paired Launch:** "Open Antigravity Live on This Device" automatically mints a fresh one-time pairing code so new browsers connect without manual token entry.
+- **Auto-Generated Bridge Token in Config Flow:** Initial setup now auto-generates a cryptographically secure random bridge token and allows completing setup before the local bridge is started.
+
+### Fixed
+- **HTTP-Safe Clipboard Copy:** Added `textarea` + `document.execCommand("copy")` fallback for copying pairing links and setup commands on local HTTP origins and webviews.
+- **Password Manager Autofill:** Added non-login autocomplete attributes to `/agy-live` chat and token inputs so browsers no longer autofill Home Assistant usernames into the chat box.
+
 ## [1.0.0] - 2026-12-07
 
 ### Fixed

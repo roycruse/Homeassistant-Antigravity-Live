@@ -243,7 +243,7 @@
       <div class="text-row">
         <input id="fileInput" type="file" accept="image/*,.txt,.md,.yaml,.yml,.json,.log,.py,.csv" hidden />
         <button class="attach-btn" id="attachBtn" title="Upload screenshot or text file">📎</button>
-        <input id="textInput" type="text" placeholder="Type a note or attach a screenshot..." autocomplete="off" />
+        <input id="textInput" name="agy_chat_msg" type="text" placeholder="Type a note or attach a screenshot..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" />
         <button id="sendBtn">Send</button>
       </div>
       <div class="btn-row">
@@ -260,7 +260,7 @@
       <h2>Home Assistant Antigravity Live</h2>
       <div class="field">
         <label>Access Token</label>
-        <input id="tokenInput" type="password" placeholder="Paste AGY bridge token" />
+        <input id="tokenInput" name="agy_bridge_token" type="password" placeholder="Paste AGY bridge token" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" />
       </div>
       <div class="field">
         <label>Voice</label>
@@ -1024,11 +1024,34 @@
         }
       });
 
-      if (!getToken()) {
-        openSettings();
-      } else if (getAutoStart()) {
-        startCall();
-      }
+      (async () => {
+        const searchParams = new URLSearchParams(location.search);
+        const pairCode = searchParams.get("pair");
+        if (pairCode) {
+          history.replaceState(null, "", location.pathname);
+          try {
+            const resp = await fetch("/api/agy_live/pair/claim", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: pairCode }),
+            });
+            const data = await resp.json();
+            if (resp.ok && data.token) {
+              localStorage.setItem("agy_live_token", data.token.trim());
+            } else {
+              alert(data.error || "Pairing link is invalid or expired. Please generate a new one in Home Assistant.");
+            }
+          } catch (err) {
+            alert("Failed to claim pairing link: " + err.message);
+          }
+        }
+
+        if (!getToken()) {
+          openSettings();
+        } else if (getAutoStart()) {
+          startCall();
+        }
+      })();
     })();
   </script>
 </body>

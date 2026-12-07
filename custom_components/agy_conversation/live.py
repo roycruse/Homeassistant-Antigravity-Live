@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 from pathlib import Path
+import secrets
 import sqlite3
 import time
 from typing import Any
@@ -982,6 +983,156 @@ class AgyLiveWebSocketView(HomeAssistantView):
         return client_ws
 
 
+PAIR_CODE_TTL_SECONDS = 300
+
+
+class AgyLivePanelJsView(HomeAssistantView):
+    """Serve the Home Assistant sidebar configuration & pairing panel JS."""
+
+    url = "/agy-live/panel.js"
+    name = "agy_live:panel_js"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        panel_path = WWW_DIR / "panel.js"
+        if not panel_path.exists():
+            return web.Response(status=404, text="AGY Live panel.js not found")
+        js_text = await hass.async_add_executor_job(
+            panel_path.read_text, "utf-8"
+        )
+        return web.Response(
+            text=js_text,
+            content_type="application/javascript",
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+class AgyLivePairCreateView(HomeAssistantView):
+    """Create a short-lived, single-use phone pairing code (authenticated HA users only)."""
+
+    url = "/api/agy_live/pair/create"
+    name = "api:agy_live:pair_create"
+    requires_auth = True
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        _, bridge_token = _get_bridge_config(hass)
+        if not bridge_token:
+            return web.json_response(
+                {"error": "No bridge token configured in Antigravity Live integration"},
+                status=400,
+            )
+
+        now = time.monotonic()
+        domain_data = hass.data.setdefault(DOMAIN, {})
+        pair_codes: dict[str, dict[str, Any]] = domain_data.setdefault("pair_codes", {})
+        # Purge expired codes
+        for k in [k for k, v in pair_codes.items() if v["expires"] <= now]:
+            pair_codes.pop(k, None)
+
+        code = secrets.token_urlsafe(18)
+        pair_codes[code] = {
+            "expires": now + PAIR_CODE_TTL_SECONDS,
+            "token": bridge_token,
+        }
+        external_url = (hass.config.external_url or "").rstrip("/")
+        return web.json_response(
+            {
+                "code": code,
+                "expires_in": PAIR_CODE_TTL_SECONDS,
+                "external_url": external_url,
+            }
+        )
+
+
+class AgyLivePairClaimView(HomeAssistantView):
+    """Exchange a single-use pairing code for the AGY Live bearer token."""
+
+    url = "/api/agy_live/pair/claim"
+    name = "api:agy_live:pair_claim"
+    requires_auth = False
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"error": "Invalid JSON body"}, status=400)
+
+        code = str(body.get("code", "")).strip()
+        if not code:
+            return web.json_response({"error": "Missing pairing code"}, status=400)
+
+        domain_data = hass.data.setdefault(DOMAIN, {})
+        pair_codes: dict[str, dict[str, Any]] = domain_data.setdefault("pair_codes", {})
+        entry = pair_codes.pop(code, None)
+        if not entry or time.monotonic() > entry["expires"]:
+            return web.json_response(
+                {"error": "Invalid or expired pairing code"}, status=404
+            )
+
+        return web.json_response({"token": entry["token"]})
+
+
+class AgyLiveStatusView(HomeAssistantView):
+    """Return live health checks and pre-filled bridge setup command (authenticated HA users only)."""
+
+    url = "/api/agy_live/status"
+    name = "api:agy_live:status"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        bridge_url, bridge_token = _get_bridge_config(hass)
+        gemini_key_ok = bool(_get_gemini_api_key(hass))
+        external_url = (hass.config.external_url or "").rstrip("/")
+        https_ok = external_url.startswith("https://")
+        agents_md_ok = await hass.async_add_executor_job(
+            Path(hass.config.path("AGENTS.md")).exists
+        )
+
+        bridge_reachable = False
+        bridge_error = ""
+        if bridge_url and bridge_token:
+            session = async_get_clientsession(hass)
+            try:
+                async with session.get(
+                    f"{bridge_url.rstrip('/')}/health",
+                    headers={"Authorization": f"Bearer {bridge_token}"},
+                    timeout=aiohttp.ClientTimeout(total=3),
+                ) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        bridge_reachable = data.get("status") == "ok"
+                    else:
+                        bridge_error = f"HTTP {resp.status}"
+            except Exception as err:  # noqa: BLE001
+                bridge_error = str(err)
+
+        install_cmd = (
+            f"mkdir -p /data/agy_bridge && printf '%s' '{bridge_token}' > /data/agy_bridge/token "
+            "&& chmod 600 /data/agy_bridge/token "
+            "&& curl -fsSL https://raw.githubusercontent.com/roycruse/Homeassistant-Antigravity-Live/main/bridge/install.sh | bash"
+            if bridge_token
+            else ""
+        )
+
+        return web.json_response(
+            {
+                "gemini_key_ok": gemini_key_ok,
+                "bridge_token_ok": bool(bridge_token),
+                "bridge_url": bridge_url,
+                "bridge_reachable": bridge_reachable,
+                "bridge_error": bridge_error,
+                "external_url": external_url,
+                "https_ok": https_ok,
+                "agents_md_ok": agents_md_ok,
+                "install_command": install_cmd,
+            }
+        )
+
+
 def async_register_live_views(hass: HomeAssistant) -> None:
     """Register AGY Live HTTP/WebSocket views once."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -990,6 +1141,10 @@ def async_register_live_views(hass: HomeAssistant) -> None:
     hass.http.register_view(AgyLivePageView())
     hass.http.register_view(AgyLiveManifestView())
     hass.http.register_view(AgyLiveIconView())
+    hass.http.register_view(AgyLivePanelJsView())
+    hass.http.register_view(AgyLiveStatusView())
+    hass.http.register_view(AgyLivePairCreateView())
+    hass.http.register_view(AgyLivePairClaimView())
     hass.http.register_view(AgyLiveWebSocketView())
     domain_data["live_views_registered"] = True
     _LOGGER.info("Registered Home Assistant Antigravity Live views at /agy-live and /api/agy_live/ws")
