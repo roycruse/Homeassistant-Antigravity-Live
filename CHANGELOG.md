@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.2.6] - 2026-12-07
+
+### Improved
+- **Chat Typing Bubble Indicator:** Moved the animated three-dots indicator out of the orb label and into a pending AI typing bubble (`• • •`) inside the chat window while tools execute, disappearing smoothly as soon as the response begins.
+
 ## [1.2.5] - 2026-12-07
 
 ### Added
