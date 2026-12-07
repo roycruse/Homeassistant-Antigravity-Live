@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to **Home Assistant Antigravity Live** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
+
+## [0.0.1] - 2026-12-07
+
+### Added
+- **Home Assistant Custom Integration (`agy_conversation`)**:
+  - Registers **Antigravity Live** as a native Home Assistant `ConversationEntity` (usable in HA Assist pipelines).
+  - Serves the mobile-first **Home Assistant Antigravity Live** Progressive Web App (`/agy-live`, `/agy-live/manifest.json`, `/agy-live/icon.svg`).
+  - Bidirectional WebSocket relay (`/api/agy_live/ws`) streaming real-time 16 kHz PCM16 microphone input and 24 kHz PCM16 audio playback directly with the Gemini Multimodal Live API.
+  - Config Flow & Options Flow supporting Bridge URL, Bearer Token, optional standalone Gemini API Key (or automatic reuse of HA's Google Generative AI integration key), and TTS voice optimization toggle.
+- **4 Built-in Live Tools**:
+  - `get_ha_states`: Instant live entity lookup with smart presence fallback (`person.*` + custom presence sensors).
+  - `get_recent_activity`: Read-only SQLite recorder query with chronological state-transition deduplication and multi-token SQL filtering.
+  - `call_ha_service`: Direct Home Assistant device and service control.
+  - `ask_antigravity`: Full delegation to the local Google Antigravity CLI (`agy`) for deep troubleshooting, log analysis, YAML/code edits, visual inspection, and persistent memory updates.
+- **Voice, Vision & Mobile UX**:
+  - 30 Gemini Live voices, selectable language/accent (`en-GB`, `en-US`, `en-AU`, `de-DE`, `fr-FR`, `es-ES`, `it-IT`, `ja-JP`, `auto`), and selectable Gemini Live models.
+  - Half-duplex Speakerphone/Car echo gate (tap orb to interrupt) + Headphones voice barge-in mode.
+  - **Direct Mode (`⚡ Direct`)**: Silent strict relay straight to Antigravity without intermediate commentary.
+  - **Live Camera Streaming (`📷`)** at 1 fps + periodic snapshots saved to `/config/www/agy_uploads/latest.jpg` for on-demand Antigravity analysis.
+  - **File & Screenshot Upload (`📎`)**: Images and text/YAML/log files sent directly into the live session and saved for Antigravity inspection.
+  - Animated orb tool-processing spinner with elapsed timer, Screen Wake Lock, and Media Session controls.
+  - Optional `/config/AGENTS.md` pre-loading with persistent memory delegation rule.
+- **Local AGY CLI Bridge (`bridge/`)**:
+  - Dual-stack (`IPv6` + `IPv4`) HTTP bridge (`server.py`) with bearer-token auth, 30-minute rolling conversation continuity, speech markdown cleaner, and effort escalation.
+  - One-shot `install.sh` and idempotent `start.sh` for Home Assistant's Terminal & SSH add-on.
+- **Documentation & Templates**:
+  - Complete start-to-finish installation guide from a fresh Home Assistant OS machine, architecture deep dive, troubleshooting guide, example `AGENTS.example.md`, contributing guide, and GitHub issue templates.

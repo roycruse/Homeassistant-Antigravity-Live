@@ -1,0 +1,18 @@
+name: Feature Request
+description: Suggest a feature or improvement for Home Assistant Antigravity Live
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem would this solve or what experience would it unlock?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it behave from the user's perspective?
+    validations:
+      required: true

@@ -1,0 +1,37 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Home Assistant Antigravity Live",
+        "description": "Configure the local AGY bridge running in Terminal & SSH. Leave Gemini API Key blank to automatically reuse your existing Google Generative AI integration key.",
+        "data": {
+          "url": "Bridge URL",
+          "token": "Bearer Token",
+          "gemini_api_key": "Gemini API Key (optional if Google Generative AI integration is configured)",
+          "voice_mode": "Optimize Assist replies for spoken TTS"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the AGY bridge.",
+      "invalid_auth": "Invalid bearer token."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Antigravity Live Options",
+        "data": {
+          "url": "Bridge URL",
+          "token": "Bearer Token",
+          "gemini_api_key": "Gemini API Key (optional if Google Generative AI integration is configured)",
+          "voice_mode": "Optimize Assist replies for spoken TTS"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the AGY bridge.",
+      "invalid_auth": "Invalid bearer token."
+    }
+  }
+}

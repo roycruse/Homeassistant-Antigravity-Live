@@ -1,0 +1,12 @@
+{
+  "domain": "agy_conversation",
+  "name": "Home Assistant Antigravity Live",
+  "codeowners": ["@roycruse"],
+  "config_flow": true,
+  "dependencies": ["conversation", "http"],
+  "documentation": "https://github.com/roycruse/Homeassistant-Antigravity-Live",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/roycruse/Homeassistant-Antigravity-Live/issues",
+  "requirements": [],
+  "version": "0.0.1"
+}

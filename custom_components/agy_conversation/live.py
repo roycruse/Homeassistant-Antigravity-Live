@@ -1,0 +1,987 @@
+"""Home Assistant Antigravity Live: Gemini Multimodal Live WebSocket proxy with HA + AGY tools."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from datetime import datetime
+import hmac
+import json
+import logging
+from pathlib import Path
+import sqlite3
+import time
+from typing import Any
+
+import aiohttp
+from aiohttp import web
+
+from homeassistant.components.http import HomeAssistantView
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_GEMINI_API_KEY,
+    CONF_TOKEN,
+    CONF_URL,
+    DEFAULT_URL,
+    DOMAIN,
+    REQUEST_TIMEOUT,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+WWW_DIR = Path(__file__).parent / "www"
+GEMINI_LIVE_WS_URL = (
+    "wss://generativelanguage.googleapis.com/ws/"
+    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+)
+
+ALLOWED_MODELS = {
+    "models/gemini-2.5-flash-native-audio-latest",
+    "models/gemini-3.1-flash-live-preview",
+    "models/gemini-4-live",
+}
+MODELS_SUPPORTING_LANG_CODE = {
+    "models/gemini-3.1-flash-live-preview",
+    "models/gemini-4-live",
+}
+DEFAULT_MODEL = "models/gemini-4-live"
+
+ALLOWED_VOICES = {
+    "Aoede", "Puck", "Charon", "Kore", "Fenrir", "Zephyr", "Leda", "Orus",
+    "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba",
+    "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar",
+    "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi",
+    "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
+}
+DEFAULT_VOICE = "Aoede"
+
+ALLOWED_LANGUAGES: dict[str, str] = {
+    "en-GB": "British English (natural Southern England UK accent and vocabulary)",
+    "en-US": "American English",
+    "en-AU": "Australian English",
+    "de-DE": "German",
+    "fr-FR": "French",
+    "es-ES": "Spanish",
+    "it-IT": "Italian",
+    "ja-JP": "Japanese",
+    "auto": "",
+}
+DEFAULT_LANGUAGE = "en-GB"
+
+TOOL_DECLARATIONS = [
+    {
+        "name": "get_ha_states",
+        "description": (
+            "Instantly read live Home Assistant entity states and attributes "
+            "(temperatures, thermostats, presence/people, lights, switches, doors, cameras, sensors). "
+            "Use this first for any question about current home status."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {
+                    "type": "STRING",
+                    "description": (
+                        "Optional space-separated keywords to match entity_id or friendly_name "
+                        "(e.g. 'living room', 'thermostat', 'kitchen', 'presence', 'door', 'light'). "
+                        "Leave empty to return key presence/climate/light/switch/sensor entities."
+                    ),
+                },
+                "domain": {
+                    "type": "STRING",
+                    "description": (
+                        "Optional Home Assistant domain filter: climate, sensor, binary_sensor, "
+                        "light, switch, number, automation, person, camera, media_player, lock, cover."
+                    ),
+                },
+            },
+        },
+    },
+    {
+        "name": "get_recent_activity",
+        "description": (
+            "Query the Home Assistant SQLite recorder database for recent state transitions "
+            "over the last N hours (presence arrivals/departures, doors, motion, heating, "
+            "switches, lights, alerts)."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "hours": {
+                    "type": "NUMBER",
+                    "description": "How many hours back to look (default 2, max 48).",
+                },
+                "query": {
+                    "type": "STRING",
+                    "description": (
+                        "Optional space-separated keywords to filter entity_id or state "
+                        "(e.g. 'front door', 'motion', 'presence', 'person', 'thermostat')."
+                    ),
+                },
+            },
+        },
+    },
+    {
+        "name": "call_ha_service",
+        "description": (
+            "Call a Home Assistant service to control a device (lights, switches, climate "
+            "setpoints, locks, covers, scripts, automations). Always confirm verbally before "
+            "performing destructive or critical actions (such as restarting HA, unlocking doors, "
+            "or switching off critical infrastructure)."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "domain": {
+                    "type": "STRING",
+                    "description": "Service domain, e.g. light, switch, climate, script, homeassistant.",
+                },
+                "service": {
+                    "type": "STRING",
+                    "description": "Service name, e.g. turn_on, turn_off, set_temperature.",
+                },
+                "entity_id": {
+                    "type": "STRING",
+                    "description": "Target entity_id, e.g. light.living_room.",
+                },
+                "service_data_json": {
+                    "type": "STRING",
+                    "description": "Optional JSON object string of extra service parameters, e.g. '{\"temperature\": 20}'.",
+                },
+            },
+            "required": ["domain", "service"],
+        },
+    },
+    {
+        "name": "ask_antigravity",
+        "description": (
+            "DEFAULT TOOL for all Home Assistant engineering, troubleshooting, feature/improvement "
+            "discussions, config/YAML/automation inspection, add-on/HA logs, visual inspection of "
+            "saved camera/uploaded images (/config/www/agy_uploads/latest.jpg), code or config edits, "
+            "and persisting preferences to AGENTS.md. ALWAYS call this immediately rather than "
+            "guessing or improvising answers. Say a brief acknowledgement ('Checking with "
+            "Antigravity now') and invoke this right away."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "task": {
+                    "type": "STRING",
+                    "description": "Clear description of what Antigravity should inspect, explain, or change.",
+                },
+                "reset_conversation": {
+                    "type": "BOOLEAN",
+                    "description": "Set true only if the user asked to start a fresh Antigravity session.",
+                },
+            },
+            "required": ["task"],
+        },
+    },
+]
+
+
+def _get_bridge_config(hass: HomeAssistant) -> tuple[str, str]:
+    """Return (bridge_url, bearer_token) from our config entry."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if not entries:
+        return DEFAULT_URL, ""
+    entry = entries[0]
+    url = str(entry.options.get(CONF_URL, entry.data.get(CONF_URL, DEFAULT_URL))).rstrip("/")
+    token = str(entry.options.get(CONF_TOKEN, entry.data.get(CONF_TOKEN, ""))).strip()
+    return url, token
+
+
+def _get_gemini_api_key(hass: HomeAssistant) -> str | None:
+    """Read Gemini API key from our config entry, falling back to HA's Google Generative AI entry."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        key = str(
+            entry.options.get(CONF_GEMINI_API_KEY, entry.data.get(CONF_GEMINI_API_KEY, ""))
+        ).strip()
+        if key:
+            return key
+    for entry in hass.config_entries.async_entries("google_generative_ai_conversation"):
+        key = entry.data.get("api_key")
+        if key:
+            return str(key).strip()
+    return None
+
+
+def _build_system_instruction(hass: HomeAssistant, lang: str = DEFAULT_LANGUAGE) -> str:
+    """Build the live system instruction including current time and optional AGENTS.md."""
+    now_str = dt_util.now().strftime("%A %Y-%m-%d %H:%M %Z")
+    agents_path = Path(hass.config.path("AGENTS.md"))
+    agents_md = ""
+    try:
+        if agents_path.is_file():
+            agents_md = agents_path.read_text(encoding="utf-8")[:16000]
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Could not read AGENTS.md: %s", err)
+
+    lang_desc = ALLOWED_LANGUAGES.get(lang, "")
+    voice_line = (
+        f"VOICE & LANGUAGE (MANDATORY): Always speak naturally in {lang_desc}.\n\n"
+        if lang_desc
+        else "VOICE & LANGUAGE: Match the user's spoken language naturally.\n\n"
+    )
+
+    summary_block = (
+        "=== SYSTEM SUMMARY (AGENTS.md — high-level context only; verify details via ask_antigravity) ===\n"
+        f"{agents_md}"
+        if agents_md
+        else "=== SYSTEM SUMMARY ===\nNo AGENTS.md file found in /config yet. Use get_ha_states or ask_antigravity to discover the user's setup."
+    )
+
+    return (
+        f"{voice_line}"
+        "ROLE: You are Home Assistant Antigravity Live (AGY Live), a thin, fast real-time "
+        "voice and vision front-end for the user's Antigravity engineering agent running on "
+        f"their Home Assistant server. Current local time: {now_str}.\n\n"
+        "STRICT DELEGATION RULES (NO GUESSING):\n"
+        "- You are the voice relay, NOT a substitute engineer. NEVER guess, speculate, improvise, "
+        "or bluff about Home Assistant configs, automations, scripts, YAML, presence detection, "
+        "Zigbee, ESPHome, add-ons, logs, bugs, or how something is wired up.\n"
+        "- For ANY question about bugs, features, improvements, how anything is configured, logs, "
+        "why something happened, or any requested change: IMMEDIATELY say one short line like "
+        "'One sec, passing that to Antigravity' and call ask_antigravity right away on the first turn. "
+        "Do NOT attempt a long speculative answer first.\n"
+        "- Pass the user's full question and details to ask_antigravity, then relay Antigravity's "
+        "actual answer clearly and concisely without inventing extra facts.\n"
+        "- Only handle a turn WITHOUT ask_antigravity when it is:\n"
+        "  1. Quick live entity/sensor lookup -> call get_ha_states immediately.\n"
+        "  2. Recent house events/history -> call get_recent_activity immediately.\n"
+        "  3. Direct device control (lights/switches/thermostat) -> call call_ha_service immediately.\n"
+        "  4. Simple greetings/small talk, direct visual description of the camera/uploaded photo, "
+        "or a single unambiguous fact explicitly written verbatim in the summary below. "
+        "If there is even a 5% chance it needs verification, call ask_antigravity.\n"
+        "- Keep spoken replies crisp (1 to 4 natural sentences), with no markdown, raw URLs, or file paths.\n"
+        "- PERSISTENT MEMORY RULE: You have NO memory across sessions or restarts. Whenever the "
+        "user says 'remember...', 'in the future...', 'always check X instead of Y', or gives any "
+        "standing preference or correction, NEVER just say 'I'll remember that' — IMMEDIATELY call "
+        "ask_antigravity to save that preference into AGENTS.md (and update tools/config if needed).\n"
+        "- Always confirm verbally before destructive actions (deleting files, rebooting host, "
+        "restarting Core, unlocking doors, or stopping critical add-ons).\n\n"
+        f"{summary_block}"
+    )
+
+
+def _format_state_item(st: Any) -> dict[str, Any]:
+    """Format a single HA state object for tool output."""
+    fname = str(st.attributes.get("friendly_name") or "")
+    item: dict[str, Any] = {
+        "entity_id": st.entity_id,
+        "name": fname or st.entity_id,
+        "state": st.state,
+    }
+    unit = st.attributes.get("unit_of_measurement")
+    if unit:
+        item["unit"] = unit
+    for attr in ("current_temperature", "temperature", "hvac_action", "brightness", "battery", "device_class"):
+        if attr in st.attributes and st.attributes[attr] is not None:
+            item[attr] = st.attributes[attr]
+    if st.last_changed:
+        item["changed"] = dt_util.as_local(st.last_changed).strftime("%H:%M:%S")
+    return item
+
+
+def _tool_get_ha_states(hass: HomeAssistant, args: dict[str, Any]) -> dict[str, Any]:
+    """Read live states from Home Assistant."""
+    query = str(args.get("query") or "").strip().lower()
+    domain_filter = str(args.get("domain") or "").strip().lower()
+    tokens = [t for t in query.split() if t]
+
+    results: list[dict[str, Any]] = []
+    seen_eids: set[str] = set()
+
+    # For person/presence/home queries, also surface custom presence sensors alongside person.*
+    is_presence_query = domain_filter == "person" or any(
+        tok in ("presence", "home", "who", "people") for tok in tokens
+    )
+    if is_presence_query:
+        for st in hass.states.async_all():
+            eid = st.entity_id
+            dom = eid.split(".", 1)[0]
+            dclass = str(st.attributes.get("device_class") or "").lower()
+            eid_l = eid.lower()
+            if (
+                dom == "person"
+                or (dom == "binary_sensor" and (dclass == "presence" or "presence" in eid_l or "phone_home" in eid_l))
+                or (dom == "sensor" and ("people_home" in eid_l or "presence" in eid_l))
+            ):
+                if st.state not in ("unknown", "unavailable") and eid not in seen_eids:
+                    seen_eids.add(eid)
+                    results.append(_format_state_item(st))
+
+    all_states = hass.states.async_all(domain_filter or None)
+
+    for st in all_states:
+        eid = st.entity_id
+        if eid in seen_eids:
+            continue
+        fname = str(st.attributes.get("friendly_name") or "")
+        hay = f"{eid} {fname}".lower()
+        dclass = str(st.attributes.get("device_class") or "").lower()
+
+        if tokens:
+            if not all(tok in hay for tok in tokens):
+                continue
+        elif not domain_filter:
+            dom = eid.split(".", 1)[0]
+            if dom not in ("climate", "person", "alarm_control_panel", "lock") and dclass not in (
+                "temperature",
+                "presence",
+                "door",
+                "motion",
+            ):
+                continue
+
+        if st.state in ("unknown", "unavailable") and not tokens:
+            continue
+
+        seen_eids.add(eid)
+        results.append(_format_state_item(st))
+        if len(results) >= 45:
+            break
+
+    return {"count": len(results), "entities": results}
+
+
+def _query_sqlite_activity(db_path: str, hours: float, query: str) -> dict[str, Any]:
+    """Run a read-only SQLite query for recent interesting state transitions."""
+    hours = max(0.1, min(48.0, float(hours or 2.0)))
+    cutoff_ts = time.time() - (hours * 3600.0)
+    tokens = [t for t in query.strip().lower().split() if t]
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+    try:
+        cur = conn.cursor()
+        where_clauses = [
+            "s.last_updated_ts >= ?",
+            "s.state NOT IN ('unknown', 'unavailable', '')",
+        ]
+        params: list[Any] = [cutoff_ts]
+        if tokens:
+            for tok in tokens:
+                where_clauses.append("(LOWER(sm.entity_id) LIKE ? OR LOWER(s.state) LIKE ?)")
+                like_t = f"%{tok}%"
+                params.extend([like_t, like_t])
+        sql = f"""
+            SELECT sm.entity_id, s.state, s.last_updated_ts
+            FROM states s
+            JOIN states_meta sm ON s.metadata_id = sm.metadata_id
+            WHERE {' AND '.join(where_clauses)}
+            ORDER BY s.last_updated_ts DESC
+            LIMIT 800
+        """
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    events: list[dict[str, str]] = []
+    seen_last: dict[str, str] = {}
+    interesting_prefixes = (
+        "binary_sensor.",
+        "climate.",
+        "light.",
+        "switch.",
+        "person.",
+        "lock.",
+        "cover.",
+        "alarm_control_panel.",
+        "automation.",
+    )
+    interesting_words = (
+        "presence",
+        "people_home",
+        "phone_home",
+        "person",
+        "vehicle",
+        "motion",
+        "visitor",
+        "door",
+        "window",
+        "heating",
+        "thermostat",
+    )
+
+    # Deduplicate consecutive identical states chronologically (oldest -> newest)
+    # so repeated states after HA restarts keep the actual transition timestamp.
+    time_fmt = "%Y-%m-%d %H:%M:%S" if hours > 12 else "%H:%M:%S"
+    for eid, state, ts in reversed(rows):
+        eid_l = eid.lower()
+        if tokens:
+            if not all(tok in eid_l or tok in str(state).lower() for tok in tokens):
+                continue
+        else:
+            if not (eid_l.startswith(interesting_prefixes) or any(w in eid_l for w in interesting_words)):
+                continue
+            if any(skip in eid_l for skip in ("linkquality", "last_seen", "signal", "uptime", "power", "voltage")):
+                continue
+
+        if seen_last.get(eid) == state:
+            continue
+        seen_last[eid] = state
+
+        t_local = dt_util.as_local(datetime.fromtimestamp(ts, tz=dt_util.UTC)).strftime(time_fmt)
+        events.append({"time": t_local, "entity_id": eid, "state": str(state)})
+
+    events.reverse()
+    events = events[:45]
+    return {"hours": hours, "count": len(events), "events": events}
+
+
+async def _execute_tool(
+    hass: HomeAssistant,
+    name: str,
+    args: dict[str, Any],
+    bridge_url: str,
+    bridge_token: str,
+) -> dict[str, Any]:
+    """Execute one Gemini Live function call."""
+    if name == "get_ha_states":
+        return _tool_get_ha_states(hass, args)
+
+    if name == "get_recent_activity":
+        hours = float(args.get("hours") or 2.0)
+        query = str(args.get("query") or "")
+        db_path = hass.config.path("home-assistant_v2.db")
+        return await hass.async_add_executor_job(_query_sqlite_activity, db_path, hours, query)
+
+    if name == "call_ha_service":
+        domain = str(args.get("domain") or "").strip()
+        service = str(args.get("service") or "").strip()
+        if not domain or not service:
+            return {"error": "domain and service are required"}
+        data: dict[str, Any] = {}
+        raw_extra = args.get("service_data_json")
+        if raw_extra:
+            try:
+                parsed = json.loads(str(raw_extra))
+                if isinstance(parsed, dict):
+                    data.update(parsed)
+            except json.JSONDecodeError as err:
+                return {"error": f"invalid service_data_json: {err}"}
+        if args.get("entity_id"):
+            data["entity_id"] = str(args["entity_id"])
+        await hass.services.async_call(domain, service, data, blocking=True)
+        return {"status": "ok", "called": f"{domain}.{service}", "data": data}
+
+    if name == "ask_antigravity":
+        task = str(args.get("task") or "").strip()
+        if not task:
+            return {"error": "task is required"}
+        session = async_get_clientsession(hass)
+        payload = {
+            "text": task,
+            "voice_mode": True,
+            "reset": bool(args.get("reset_conversation", False)),
+        }
+        headers = {
+            "Authorization": f"Bearer {bridge_token}",
+            "Content-Type": "application/json",
+        }
+        async with session.post(
+            f"{bridge_url}/chat",
+            json=payload,
+            headers=headers,
+            timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+        ) as resp:
+            if resp.status != 200:
+                body = await resp.text()
+                return {"error": f"AGY bridge HTTP {resp.status}: {body[:200]}"}
+            data = await resp.json()
+            return {
+                "status": data.get("status"),
+                "response": data.get("speech") or data.get("raw") or "Done.",
+                "duration_seconds": data.get("duration_seconds"),
+            }
+
+    return {"error": f"Unknown tool: {name}"}
+
+
+class AgyLivePageView(HomeAssistantView):
+    """Serve the Home Assistant Antigravity Live mobile-first PWA page."""
+
+    url = "/agy-live"
+    name = "agy_live:index"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.StreamResponse:
+        html_path = WWW_DIR / "index.html"
+        if not html_path.is_file():
+            return web.Response(status=404, text="AGY Live UI missing.")
+        return web.Response(
+            text=html_path.read_text(encoding="utf-8"),
+            content_type="text/html",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
+
+
+class AgyLiveManifestView(HomeAssistantView):
+    """Serve the PWA manifest so mobile browsers can install HA Antigravity Live to home screen."""
+
+    url = "/agy-live/manifest.json"
+    name = "agy_live:manifest"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        manifest = {
+            "name": "Home Assistant Antigravity Live",
+            "short_name": "HA AGY Live",
+            "description": "Real-time Gemini Live voice & vision interface for Home Assistant & Antigravity",
+            "start_url": "/agy-live",
+            "scope": "/agy-live",
+            "display": "standalone",
+            "orientation": "portrait",
+            "background_color": "#0b1020",
+            "theme_color": "#0b1020",
+            "icons": [
+                {
+                    "src": "/agy-live/icon.svg",
+                    "sizes": "any",
+                    "type": "image/svg+xml",
+                    "purpose": "any maskable",
+                }
+            ],
+        }
+        return web.json_response(
+            manifest,
+            headers={"Cache-Control": "no-cache"},
+        )
+
+
+class AgyLiveIconView(HomeAssistantView):
+    """Serve a crisp SVG app icon."""
+
+    url = "/agy-live/icon.svg"
+    name = "agy_live:icon"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+            '<defs><radialGradient id="g" cx="50%" cy="45%" r="55%">'
+            '<stop offset="0%" stop-color="#60a5fa"/>'
+            '<stop offset="55%" stop-color="#6366f1"/>'
+            '<stop offset="100%" stop-color="#0b1020"/>'
+            "</radialGradient></defs>"
+            '<rect width="512" height="512" rx="112" fill="#0b1020"/>'
+            '<circle cx="256" cy="256" r="185" fill="url(#g)"/>'
+            '<g fill="#ffffff" opacity="0.95">'
+            '<rect x="172" y="216" width="24" height="80" rx="12"/>'
+            '<rect x="216" y="164" width="24" height="184" rx="12"/>'
+            '<rect x="260" y="136" width="24" height="240" rx="12"/>'
+            '<rect x="304" y="188" width="24" height="136" rx="12"/>'
+            "</g></svg>"
+        )
+        return web.Response(text=svg, content_type="image/svg+xml")
+
+
+class AgyLiveWebSocketView(HomeAssistantView):
+    """Bidirectional WebSocket relay between browser audio/video and Gemini Live API."""
+
+    url = "/api/agy_live/ws"
+    name = "agy_live:ws"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.StreamResponse:
+        hass: HomeAssistant = request.app["hass"]
+        bridge_url, expected_token = _get_bridge_config(hass)
+        supplied_token = request.query.get("token", "").strip()
+
+        if not expected_token or not hmac.compare_digest(supplied_token, expected_token):
+            _LOGGER.warning("AGY Live WS unauthorized attempt from %s", request.remote)
+            return web.Response(status=401, text="Unauthorized")
+
+        api_key = _get_gemini_api_key(hass)
+        if not api_key:
+            return web.Response(
+                status=503,
+                text="Gemini API key not configured (set in Antigravity Live options or Google Generative AI integration)",
+            )
+
+        model = request.query.get("model", DEFAULT_MODEL)
+        if model not in ALLOWED_MODELS:
+            model = DEFAULT_MODEL
+
+        voice = request.query.get("voice", DEFAULT_VOICE)
+        if voice not in ALLOWED_VOICES:
+            voice = DEFAULT_VOICE
+
+        lang = request.query.get("lang", DEFAULT_LANGUAGE)
+        if lang not in ALLOWED_LANGUAGES:
+            lang = DEFAULT_LANGUAGE
+
+        client_ws = web.WebSocketResponse(heartbeat=25.0, max_msg_size=4 * 1024 * 1024)
+        await client_ws.prepare(request)
+
+        session = async_get_clientsession(hass)
+        gemini_url = f"{GEMINI_LIVE_WS_URL}?key={api_key}"
+        active_tool_tasks: dict[str, asyncio.Task] = {}
+        live_log_path = Path(hass.config.path("agy_live.log"))
+        user_buf: list[str] = []
+        ai_buf: list[str] = []
+
+        def _append_live_log(line: str) -> None:
+            try:
+                ts = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+                with live_log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(f"[{ts}] {line}\n")
+            except Exception:  # noqa: BLE001
+                pass
+
+        async def log_live(line: str) -> None:
+            await hass.async_add_executor_job(_append_live_log, line)
+
+        async def send_client_json(obj: dict[str, Any]) -> None:
+            if not client_ws.closed:
+                await client_ws.send_str(json.dumps(obj))
+
+        try:
+            async with session.ws_connect(
+                gemini_url,
+                heartbeat=25.0,
+                max_msg_size=16 * 1024 * 1024,
+            ) as gemini_ws:
+                speech_cfg: dict[str, Any] = {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {"voiceName": voice}
+                    }
+                }
+                if model in MODELS_SUPPORTING_LANG_CODE and lang != "auto":
+                    speech_cfg["languageCode"] = lang
+
+                direct_mode = request.query.get("direct") == "1"
+                if direct_mode:
+                    lang_desc = ALLOWED_LANGUAGES.get(lang, "")
+                    accent_clause = (
+                        f"Always speak naturally in {lang_desc}. " if lang_desc else ""
+                    )
+                    sys_text = (
+                        "You are a silent voice relay to Antigravity on the user's Home Assistant server. "
+                        f"{accent_clause}"
+                        "STRICT RULE: NEVER answer any question or request yourself, and NEVER speak any filler phrase "
+                        "(such as 'one sec', 'checking with Antigravity', or 'let me check') before calling the tool. "
+                        "Silently and immediately call ask_antigravity with the user's exact request, "
+                        "then speak Antigravity's response back clearly and naturally."
+                    )
+                    active_tools = [t for t in TOOL_DECLARATIONS if t["name"] == "ask_antigravity"]
+                else:
+                    sys_text = await hass.async_add_executor_job(
+                        _build_system_instruction, hass, lang
+                    )
+                    active_tools = TOOL_DECLARATIONS
+
+                setup_msg = {
+                    "setup": {
+                        "model": model,
+                        "generationConfig": {
+                            "responseModalities": ["AUDIO"],
+                            "speechConfig": speech_cfg,
+                        },
+                        "realtimeInputConfig": {
+                            "automaticActivityDetection": {
+                                "disabled": False,
+                                "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+                                "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                                "silenceDurationMs": 1200,
+                            }
+                        },
+                        "systemInstruction": {"parts": [{"text": sys_text}]},
+                        "inputAudioTranscription": {},
+                        "outputAudioTranscription": {},
+                        "tools": [{"functionDeclarations": active_tools}],
+                    }
+                }
+                await gemini_ws.send_str(json.dumps(setup_msg))
+                await log_live(
+                    f"SESSION_START model={model} voice={voice} lang={speech_cfg.get('languageCode', 'auto')} direct={int(direct_mode)}"
+                )
+
+                async def run_tool_calls(function_calls: list[dict[str, Any]]) -> None:
+                    responses: list[dict[str, Any]] = []
+                    for fc in function_calls:
+                        fn_id = str(fc.get("id") or "")
+                        fn_name = str(fc.get("name") or "")
+                        fn_args = fc.get("args") or {}
+                        await log_live(f"TOOL_CALL {fn_name} args={json.dumps(fn_args)[:300]}")
+                        await send_client_json(
+                            {"type": "tool_start", "name": fn_name, "args": fn_args}
+                        )
+                        try:
+                            res = await _execute_tool(
+                                hass, fn_name, fn_args, bridge_url, expected_token
+                            )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as err:  # noqa: BLE001
+                            _LOGGER.exception("AGY Live tool %s failed: %s", fn_name, err)
+                            res = {"error": str(err)}
+                        finally:
+                            await send_client_json({"type": "tool_end", "name": fn_name})
+
+                        responses.append(
+                            {
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {"result": res},
+                            }
+                        )
+                    if not gemini_ws.closed:
+                        await gemini_ws.send_str(
+                            json.dumps({"toolResponse": {"functionResponses": responses}})
+                        )
+
+                async def client_to_gemini() -> None:
+                    last_cam_save = 0.0
+                    async for msg in client_ws:
+                        if msg.type == aiohttp.WSMsgType.BINARY:
+                            await gemini_ws.send_str(
+                                json.dumps(
+                                    {
+                                        "realtimeInput": {
+                                            "audio": {
+                                                "mimeType": "audio/pcm;rate=16000",
+                                                "data": base64.b64encode(msg.data).decode("ascii"),
+                                            }
+                                        }
+                                    }
+                                )
+                            )
+                        elif msg.type == aiohttp.WSMsgType.TEXT:
+                            try:
+                                data = json.loads(msg.data)
+                            except json.JSONDecodeError:
+                                continue
+                            mtype = data.get("type")
+                            if mtype == "ping":
+                                await send_client_json({"type": "pong"})
+                            elif mtype == "text":
+                                txt = str(data.get("text") or "").strip()
+                                if txt:
+                                    await gemini_ws.send_str(
+                                        json.dumps(
+                                            {
+                                                "clientContent": {
+                                                    "turns": [
+                                                        {
+                                                            "role": "user",
+                                                            "parts": [{"text": txt}],
+                                                        }
+                                                    ],
+                                                    "turnComplete": True,
+                                                }
+                                            }
+                                        )
+                                    )
+                            elif mtype == "image":
+                                b64 = str(data.get("data") or "")
+                                mime = str(data.get("mimeType") or "image/jpeg")
+                                if not b64:
+                                    continue
+
+                                def _save_upload(raw_b64: str) -> None:
+                                    up_dir = Path(hass.config.path("www/agy_uploads"))
+                                    up_dir.mkdir(parents=True, exist_ok=True)
+                                    (up_dir / "latest.jpg").write_bytes(base64.b64decode(raw_b64))
+
+                                if data.get("realtime"):
+                                    now_m = time.monotonic()
+                                    if now_m - last_cam_save >= 3.0:
+                                        last_cam_save = now_m
+                                        try:
+                                            await hass.async_add_executor_job(_save_upload, b64)
+                                        except Exception as save_err:  # noqa: BLE001
+                                            _LOGGER.warning("Failed to save camera frame: %s", save_err)
+                                    await gemini_ws.send_str(
+                                        json.dumps(
+                                            {
+                                                "realtimeInput": {
+                                                    "video": {"mimeType": mime, "data": b64}
+                                                }
+                                            }
+                                        )
+                                    )
+                                else:
+                                    fname = str(data.get("filename") or "image.jpg")
+                                    caption = str(data.get("caption") or "").strip()
+                                    try:
+                                        await hass.async_add_executor_job(_save_upload, b64)
+                                    except Exception as save_err:  # noqa: BLE001
+                                        _LOGGER.warning("Failed to save uploaded image: %s", save_err)
+
+                                    await gemini_ws.send_str(
+                                        json.dumps(
+                                            {
+                                                "realtimeInput": {
+                                                    "video": {"mimeType": mime, "data": b64}
+                                                }
+                                            }
+                                        )
+                                    )
+                                    await gemini_ws.send_str(
+                                        json.dumps(
+                                            {
+                                                "clientContent": {
+                                                    "turns": [
+                                                        {
+                                                            "role": "user",
+                                                            "parts": [
+                                                                {
+                                                                    "text": caption
+                                                                    or f"I just uploaded an image ({fname}). Please look at it."
+                                                                }
+                                                            ],
+                                                        }
+                                                    ],
+                                                    "turnComplete": True,
+                                                }
+                                            }
+                                        )
+                                    )
+                            elif mtype == "file":
+                                fname = str(data.get("filename") or "file.txt")
+                                ftext = str(data.get("text") or "")[:32000]
+                                if ftext:
+                                    await gemini_ws.send_str(
+                                        json.dumps(
+                                            {
+                                                "clientContent": {
+                                                    "turns": [
+                                                        {
+                                                            "role": "user",
+                                                            "parts": [
+                                                                {
+                                                                    "text": f"Uploaded file '{fname}':\n\n{ftext}"
+                                                                }
+                                                            ],
+                                                        }
+                                                    ],
+                                                    "turnComplete": True,
+                                                }
+                                            }
+                                        )
+                                    )
+                        elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
+                            break
+
+                async def gemini_to_client() -> None:
+                    async for msg in gemini_ws:
+                        if msg.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                            raw_text = (
+                                msg.data
+                                if msg.type == aiohttp.WSMsgType.TEXT
+                                else msg.data.decode("utf-8", "replace")
+                            )
+                            try:
+                                payload = json.loads(raw_text)
+                            except json.JSONDecodeError:
+                                continue
+
+                            if "setupComplete" in payload:
+                                await send_client_json(
+                                    {"type": "ready", "model": model, "voice": voice}
+                                )
+                                continue
+
+                            if "toolCall" in payload:
+                                fcs = payload["toolCall"].get("functionCalls", [])
+                                if fcs:
+                                    t = asyncio.create_task(run_tool_calls(fcs))
+                                    for fc in fcs:
+                                        if fc.get("id"):
+                                            active_tool_tasks[str(fc["id"])] = t
+                                continue
+
+                            if "toolCallCancellation" in payload:
+                                for cid in payload["toolCallCancellation"].get("ids", []):
+                                    t = active_tool_tasks.pop(str(cid), None)
+                                    if t and not t.done():
+                                        t.cancel()
+                                continue
+
+                            sc = payload.get("serverContent")
+                            if not sc:
+                                continue
+
+                            if sc.get("interrupted"):
+                                await send_client_json({"type": "interrupted"})
+
+                            if "inputTranscription" in sc:
+                                txt = sc["inputTranscription"].get("text") or ""
+                                if txt:
+                                    user_buf.append(txt)
+                                    await send_client_json(
+                                        {"type": "input_transcript", "text": txt}
+                                    )
+
+                            if "outputTranscription" in sc:
+                                txt = sc["outputTranscription"].get("text") or ""
+                                if txt:
+                                    if user_buf:
+                                        await log_live("USER: " + "".join(user_buf).strip())
+                                        user_buf.clear()
+                                    ai_buf.append(txt)
+                                    await send_client_json(
+                                        {"type": "output_transcript", "text": txt}
+                                    )
+
+                            model_turn = sc.get("modelTurn") or {}
+                            for part in model_turn.get("parts", []):
+                                inline = part.get("inlineData")
+                                if inline and inline.get("data"):
+                                    pcm_bytes = base64.b64decode(inline["data"])
+                                    if not client_ws.closed:
+                                        await client_ws.send_bytes(pcm_bytes)
+
+                            if sc.get("turnComplete"):
+                                if user_buf:
+                                    await log_live("USER: " + "".join(user_buf).strip())
+                                    user_buf.clear()
+                                if ai_buf:
+                                    await log_live("AI: " + "".join(ai_buf).strip())
+                                    ai_buf.clear()
+                                await send_client_json({"type": "turn_complete"})
+
+                        elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
+                            _LOGGER.info(
+                                "Gemini Live WS closed: code=%s extra=%s",
+                                gemini_ws.close_code,
+                                msg.extra,
+                            )
+                            break
+
+                t_c2g = asyncio.create_task(client_to_gemini())
+                t_g2c = asyncio.create_task(gemini_to_client())
+                done, pending = await asyncio.wait(
+                    {t_c2g, t_g2c}, return_when=asyncio.FIRST_COMPLETED
+                )
+                for p in pending:
+                    p.cancel()
+                for t in active_tool_tasks.values():
+                    if not t.done():
+                        t.cancel()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("AGY Live session error: %s", err)
+            await send_client_json({"type": "error", "message": str(err)})
+        finally:
+            if not client_ws.closed:
+                await client_ws.close()
+
+        return client_ws
+
+
+def async_register_live_views(hass: HomeAssistant) -> None:
+    """Register AGY Live HTTP/WebSocket views once."""
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    if domain_data.get("live_views_registered"):
+        return
+    hass.http.register_view(AgyLivePageView())
+    hass.http.register_view(AgyLiveManifestView())
+    hass.http.register_view(AgyLiveIconView())
+    hass.http.register_view(AgyLiveWebSocketView())
+    domain_data["live_views_registered"] = True
+    _LOGGER.info("Registered Home Assistant Antigravity Live views at /agy-live and /api/agy_live/ws")

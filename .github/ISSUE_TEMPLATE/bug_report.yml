@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a bug in Home Assistant Antigravity Live
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open /agy-live on ...
+        2. Tap ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - Home Assistant Core version:
+        - Installation type (HA OS / Supervised / Container):
+        - SSH Add-on (Official Terminal & SSH / Advanced SSH):
+        - Antigravity CLI version (`agy --version`):
+        - Client device & browser:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (sanitize tokens/keys first!)
+      description: Include excerpts from HA Core logs, `/data/agy_bridge/bridge.log`, or `/config/agy_live.log`.
+      render: text
