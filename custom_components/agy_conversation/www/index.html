@@ -140,17 +140,18 @@
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(255, 255, 255, 0.10);
       display: inline-flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 10px;
       padding: 11px 16px;
       min-height: 20px;
-      max-width: 85%;
+      max-width: 88%;
     }
     .typing-dots {
       display: inline-flex;
       align-items: center;
       gap: 5px;
       flex: 0 0 auto;
+      padding-top: 6px;
     }
     .typing-dot {
       width: 7px;
@@ -163,18 +164,25 @@
     .typing-dot:nth-child(3) { animation-delay: 0.4s; }
     .typing-thought-wrap {
       overflow: hidden;
-      height: 19px;
+      max-height: 58px;
       display: flex;
-      align-items: center;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 2px;
     }
     .typing-thought {
-      font-size: 13px;
+      font-size: 12.5px;
+      line-height: 18px;
       color: var(--muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      opacity: 0.45;
+      transition: opacity 0.3s ease;
       animation: thoughtSlideIn 0.35s ease-out;
     }
+    .typing-thought:nth-last-child(2) { opacity: 0.72; }
+    .typing-thought:last-child { opacity: 1; color: var(--text); }
     @keyframes thoughtSlideIn {
       from { opacity: 0; transform: translateY(8px); }
       to { opacity: 1; transform: translateY(0); }
@@ -569,8 +577,11 @@
         const span = document.createElement("span");
         span.className = "typing-thought";
         span.textContent = text;
-        wrap.innerHTML = "";
         wrap.appendChild(span);
+        while (wrap.children.length > 3) {
+          wrap.removeChild(wrap.firstChild);
+        }
+        transcriptEl.scrollTop = transcriptEl.scrollHeight;
       }
 
       function showTypingBubble(toolName) {

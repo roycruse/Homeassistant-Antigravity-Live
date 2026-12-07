@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.3.5] - 2026-12-07
+
+### Improved
+- **Multi-Line Scrolling Thought-Process Display:** Expanded the pending reply bubble's thought-process feed from a single line to a 3-line scrolling stack with progressive opacity fade so recent processing steps remain visible together before being replaced by the final spoken reply.
+
 ## [1.3.4] - 2026-12-07
 
 ### Fixed
