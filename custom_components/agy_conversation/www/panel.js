@@ -383,6 +383,35 @@ class AgyLivePanel extends HTMLElement {
           color: var(--primary-color, #03a9f4);
           user-select: none;
         }
+        .danger {
+          background: var(--error-color, #d32f2f);
+          color: #fff;
+          padding: 8px 14px;
+          font-size: 13px;
+        }
+        .field {
+          width: 100%;
+          box-sizing: border-box;
+          padding: 10px 12px;
+          border-radius: 8px;
+          border: 1px solid var(--divider-color, #444);
+          background: var(--secondary-background-color, #252525);
+          color: var(--primary-text-color, #fff);
+          font-size: 14px;
+          margin-bottom: 12px;
+        }
+        .dev-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          padding: 12px;
+          border-radius: 10px;
+          background: var(--secondary-background-color, #252525);
+          margin-bottom: 8px;
+        }
+        .dev-name { font-weight: 600; font-size: 14px; }
+        .dev-meta { font-size: 12px; color: var(--secondary-text-color, #aaa); margin-top: 2px; }
       </style>
       <div class="wrap">
         <div class="card">
@@ -403,7 +432,8 @@ class AgyLivePanel extends HTMLElement {
 
         <div class="card">
           <h1 style="font-size:20px;">Pair a Phone or Browser</h1>
-          <p>Generate a single-use link and QR code. Scanning it opens Antigravity Live, claims your token automatically, and connects with no manual copy-pasting.</p>
+          <p>Generate a single-use link and QR code. Each paired device receives its own unique revocable token so you can kick off any device at any time.</p>
+          <input id="deviceLabelInput" class="field" type="text" placeholder="Optional device name (e.g. Helen's Phone, Living Room Tablet)" maxlength="60" autocomplete="off" />
           <div class="btn-row">
             <button id="genBtn" class="primary">Generate One-Time Pairing QR Code</button>
             <button id="openLocalBtn" class="secondary">Open Antigravity Live on This Device</button>
@@ -419,15 +449,71 @@ class AgyLivePanel extends HTMLElement {
             </div>
           </div>
         </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+            <h1 style="font-size:20px;margin:0;">Paired Devices</h1>
+            <button id="refreshDevicesBtn" class="secondary" style="padding:8px 14px;font-size:13px;">Refresh</button>
+          </div>
+          <div id="devicesList"><p style="margin:0;">Loading paired devices...</p></div>
+        </div>
       </div>
     `;
 
     this.shadowRoot.getElementById("refreshStatusBtn").addEventListener("click", () => this._loadStatus());
+    this.shadowRoot.getElementById("refreshDevicesBtn").addEventListener("click", () => this._loadDevices());
     this.shadowRoot.getElementById("copyCmdBtn").addEventListener("click", () => this._copyText(this._installCmd, "copyCmdBtn", "Copy Setup Command"));
     this.shadowRoot.getElementById("genBtn").addEventListener("click", () => this._generate());
     this.shadowRoot.getElementById("openLocalBtn").addEventListener("click", () => this._openLocal());
     this.shadowRoot.getElementById("copyBtn").addEventListener("click", () => this._copyText(this._currentUrl, "copyBtn", "Copy Pairing Link"));
     this._loadStatus();
+    this._loadDevices();
+  }
+
+  async _loadDevices() {
+    const list = this.shadowRoot.getElementById("devicesList");
+    try {
+      const res = await this._hass.callApi("GET", "agy_live/devices");
+      const devs = res.devices || [];
+      if (!devs.length) {
+        list.innerHTML = `<p style="margin:0;">No individually paired devices yet. Generate a QR code above to pair a phone or browser.</p>`;
+        return;
+      }
+      list.innerHTML = devs
+        .map(
+          (d) => `
+          <div class="dev-row">
+            <div>
+              <div class="dev-name">${d.online ? "🟢 " : ""}${this._esc(d.label)}</div>
+              <div class="dev-meta">${this._esc(d.user_agent)} • Last seen: ${this._esc(d.last_seen || d.created_at)}</div>
+            </div>
+            <button class="danger" data-revoke="${this._esc(d.id)}">Revoke</button>
+          </div>`
+        )
+        .join("");
+      list.querySelectorAll("[data-revoke]").forEach((btn) => {
+        btn.addEventListener("click", () => this._revokeDevice(btn.getAttribute("data-revoke"), btn));
+      });
+    } catch (err) {
+      list.innerHTML = `<div class="error">Failed to load devices: ${this._esc(err?.message || String(err))}</div>`;
+    }
+  }
+
+  async _revokeDevice(id, btn) {
+    btn.disabled = true;
+    btn.textContent = "Revoking...";
+    try {
+      await this._hass.callApi("POST", "agy_live/devices/revoke", { id });
+      await this._loadDevices();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = "Revoke";
+      alert("Failed to revoke device: " + (err?.message || err));
+    }
+  }
+
+  _esc(s) {
+    return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
   async _loadStatus() {
@@ -480,7 +566,8 @@ class AgyLivePanel extends HTMLElement {
     errEl.textContent = "";
     btn.disabled = true;
     try {
-      const res = await this._hass.callApi("POST", "agy_live/pair/create");
+      const label = (this.shadowRoot.getElementById("deviceLabelInput")?.value || "").trim();
+      const res = await this._hass.callApi("POST", "agy_live/pair/create", { label });
       const base = res.external_url || window.location.origin;
       const url = `${base}/agy-live?pair=${encodeURIComponent(res.code)}`;
       window.open(url, "_blank", "noopener");
@@ -501,7 +588,8 @@ class AgyLivePanel extends HTMLElement {
     errEl.textContent = "";
     genBtn.disabled = true;
     try {
-      const res = await this._hass.callApi("POST", "agy_live/pair/create");
+      const label = (this.shadowRoot.getElementById("deviceLabelInput")?.value || "").trim();
+      const res = await this._hass.callApi("POST", "agy_live/pair/create", { label });
       const base = res.external_url || window.location.origin;
       this._currentUrl = `${base}/agy-live?pair=${encodeURIComponent(res.code)}`;
       qrFrame.innerHTML = generateQrSvg(this._currentUrl);

@@ -5,6 +5,14 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- **Per-Device Revocable Tokens & Device Management:**
+  - Each phone or browser paired via a one-time QR code or pairing link now receives its own unique random token stored persistently in Home Assistant (`.storage/agy_conversation.devices`), instead of sharing the master bridge token.
+  - Added optional **Device Name** label when generating a pairing QR code.
+  - Added **Paired Devices** card to the Antigravity Live sidebar panel (`GET /api/agy_live/devices`, `POST /api/agy_live/devices/revoke`) showing each device's name, browser, last-seen timestamp, live online indicator, and a **Revoke** button that immediately disconnects any active WebSocket session and invalidates that device's token.
+
 ## [1.1.0] - 2026-12-07
 
 ### Added

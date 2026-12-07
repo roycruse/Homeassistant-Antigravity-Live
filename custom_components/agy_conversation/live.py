@@ -20,6 +20,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -601,7 +602,15 @@ class AgyLiveWebSocketView(HomeAssistantView):
         bridge_url, expected_token = _get_bridge_config(hass)
         supplied_token = request.query.get("token", "").strip()
 
-        if not expected_token or not hmac.compare_digest(supplied_token, expected_token):
+        device_id: str | None = None
+        authorized = bool(
+            expected_token and supplied_token and hmac.compare_digest(supplied_token, expected_token)
+        )
+        if not authorized and supplied_token:
+            device_id = await _async_match_device_token(hass, supplied_token)
+            authorized = device_id is not None
+
+        if not authorized:
             _LOGGER.warning("AGY Live WS unauthorized attempt from %s", request.remote)
             return web.Response(status=401, text="Unauthorized")
 
@@ -626,6 +635,11 @@ class AgyLiveWebSocketView(HomeAssistantView):
 
         client_ws = web.WebSocketResponse(heartbeat=25.0, max_msg_size=4 * 1024 * 1024)
         await client_ws.prepare(request)
+        active_ws_map: dict[str, set[web.WebSocketResponse]] = hass.data.setdefault(
+            DOMAIN, {}
+        ).setdefault("active_ws", {})
+        if device_id:
+            active_ws_map.setdefault(device_id, set()).add(client_ws)
 
         session = async_get_clientsession(hass)
         gemini_url = f"{GEMINI_LIVE_WS_URL}?key={api_key}"
@@ -977,6 +991,8 @@ class AgyLiveWebSocketView(HomeAssistantView):
             _LOGGER.exception("AGY Live session error: %s", err)
             await send_client_json({"type": "error", "message": str(err)})
         finally:
+            if device_id:
+                active_ws_map.get(device_id, set()).discard(client_ws)
             if not client_ws.closed:
                 await client_ws.close()
 
@@ -984,6 +1000,63 @@ class AgyLiveWebSocketView(HomeAssistantView):
 
 
 PAIR_CODE_TTL_SECONDS = 300
+DEVICE_STORE_VERSION = 1
+DEVICE_STORE_KEY = f"{DOMAIN}.devices"
+
+
+def _get_device_store(hass: HomeAssistant) -> Store:
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    store = domain_data.get("device_store")
+    if store is None:
+        store = Store(hass, DEVICE_STORE_VERSION, DEVICE_STORE_KEY)
+        domain_data["device_store"] = store
+    return store
+
+
+async def _async_load_devices(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    devices = domain_data.get("devices")
+    if devices is None:
+        data = await _get_device_store(hass).async_load()
+        devices = dict((data or {}).get("devices", {}))
+        domain_data["devices"] = devices
+    return devices
+
+
+async def _async_save_devices(hass: HomeAssistant, devices: dict[str, dict[str, Any]]) -> None:
+    hass.data.setdefault(DOMAIN, {})["devices"] = devices
+    await _get_device_store(hass).async_save({"devices": devices})
+
+
+async def _async_match_device_token(hass: HomeAssistant, supplied_token: str) -> str | None:
+    devices = await _async_load_devices(hass)
+    for dev_id, info in devices.items():
+        tok = info.get("token", "")
+        if tok and hmac.compare_digest(supplied_token, tok):
+            info["last_seen"] = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+            await _async_save_devices(hass, devices)
+            return dev_id
+    return None
+
+
+def _short_ua(ua: str) -> str:
+    if not ua:
+        return "Unknown browser"
+    if "Pixel" in ua:
+        return "Pixel (Android)"
+    if "Android" in ua:
+        return "Android Browser"
+    if "iPhone" in ua:
+        return "iPhone (Safari)"
+    if "iPad" in ua:
+        return "iPad"
+    if "Windows" in ua:
+        return "Windows Browser"
+    if "Macintosh" in ua:
+        return "Mac Browser"
+    if "Linux" in ua:
+        return "Linux Browser"
+    return ua[:40]
 
 
 class AgyLivePanelJsView(HomeAssistantView):
@@ -1024,17 +1097,24 @@ class AgyLivePairCreateView(HomeAssistantView):
                 status=400,
             )
 
+        label = ""
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                label = str(body.get("label", "")).strip()[:60]
+        except Exception:  # noqa: BLE001
+            pass
+
         now = time.monotonic()
         domain_data = hass.data.setdefault(DOMAIN, {})
         pair_codes: dict[str, dict[str, Any]] = domain_data.setdefault("pair_codes", {})
-        # Purge expired codes
         for k in [k for k, v in pair_codes.items() if v["expires"] <= now]:
             pair_codes.pop(k, None)
 
         code = secrets.token_urlsafe(18)
         pair_codes[code] = {
             "expires": now + PAIR_CODE_TTL_SECONDS,
-            "token": bridge_token,
+            "label": label,
         }
         external_url = (hass.config.external_url or "").rstrip("/")
         return web.json_response(
@@ -1047,7 +1127,7 @@ class AgyLivePairCreateView(HomeAssistantView):
 
 
 class AgyLivePairClaimView(HomeAssistantView):
-    """Exchange a single-use pairing code for the AGY Live bearer token."""
+    """Exchange a single-use pairing code for a unique, revocable per-device token."""
 
     url = "/api/agy_live/pair/claim"
     name = "api:agy_live:pair_claim"
@@ -1072,7 +1152,88 @@ class AgyLivePairClaimView(HomeAssistantView):
                 {"error": "Invalid or expired pairing code"}, status=404
             )
 
-        return web.json_response({"token": entry["token"]})
+        ua = _short_ua(request.headers.get("User-Agent", ""))
+        now_str = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+        dev_id = secrets.token_hex(6)
+        dev_token = secrets.token_urlsafe(24)
+        label = entry.get("label") or ua
+
+        devices = await _async_load_devices(hass)
+        devices[dev_id] = {
+            "id": dev_id,
+            "label": label,
+            "user_agent": ua,
+            "token": dev_token,
+            "created_at": now_str,
+            "last_seen": now_str,
+        }
+        await _async_save_devices(hass, devices)
+        _LOGGER.info("Paired new AGY Live device %s (%s)", dev_id, label)
+
+        return web.json_response({"token": dev_token, "device_id": dev_id, "label": label})
+
+
+class AgyLiveDevicesView(HomeAssistantView):
+    """List paired AGY Live devices (authenticated HA users only)."""
+
+    url = "/api/agy_live/devices"
+    name = "api:agy_live:devices"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        devices = await _async_load_devices(hass)
+        active_ws_map: dict[str, set[web.WebSocketResponse]] = hass.data.setdefault(
+            DOMAIN, {}
+        ).get("active_ws", {})
+        items = [
+            {
+                "id": dev_id,
+                "label": info.get("label", dev_id),
+                "user_agent": info.get("user_agent", ""),
+                "created_at": info.get("created_at", ""),
+                "last_seen": info.get("last_seen", ""),
+                "online": bool(active_ws_map.get(dev_id)),
+            }
+            for dev_id, info in devices.items()
+        ]
+        items.sort(key=lambda x: x.get("last_seen", ""), reverse=True)
+        return web.json_response({"devices": items})
+
+
+class AgyLiveDeviceRevokeView(HomeAssistantView):
+    """Revoke a paired AGY Live device and immediately disconnect any active session."""
+
+    url = "/api/agy_live/devices/revoke"
+    name = "api:agy_live:devices_revoke"
+    requires_auth = True
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"error": "Invalid JSON body"}, status=400)
+
+        dev_id = str(body.get("id", "")).strip()
+        if not dev_id:
+            return web.json_response({"error": "Missing device id"}, status=400)
+
+        devices = await _async_load_devices(hass)
+        removed = devices.pop(dev_id, None)
+        if not removed:
+            return web.json_response({"error": "Device not found"}, status=404)
+        await _async_save_devices(hass, devices)
+
+        active_ws_map: dict[str, set[web.WebSocketResponse]] = hass.data.setdefault(
+            DOMAIN, {}
+        ).get("active_ws", {})
+        for ws in list(active_ws_map.pop(dev_id, set())):
+            if not ws.closed:
+                await ws.close(code=4001, message=b"Device revoked")
+
+        _LOGGER.info("Revoked AGY Live device %s (%s)", dev_id, removed.get("label", ""))
+        return web.json_response({"status": "revoked", "id": dev_id})
 
 
 class AgyLiveStatusView(HomeAssistantView):
@@ -1145,6 +1306,8 @@ def async_register_live_views(hass: HomeAssistant) -> None:
     hass.http.register_view(AgyLiveStatusView())
     hass.http.register_view(AgyLivePairCreateView())
     hass.http.register_view(AgyLivePairClaimView())
+    hass.http.register_view(AgyLiveDevicesView())
+    hass.http.register_view(AgyLiveDeviceRevokeView())
     hass.http.register_view(AgyLiveWebSocketView())
     domain_data["live_views_registered"] = True
     _LOGGER.info("Registered Home Assistant Antigravity Live views at /agy-live and /api/agy_live/ws")
