@@ -64,11 +64,13 @@
     }
     .wave-canvas {
       position: absolute;
-      inset: 0;
-      width: 220px;
-      height: 220px;
+      inset: -20px;
+      width: 260px;
+      height: 260px;
       pointer-events: none;
       z-index: 1;
+      filter: blur(14px);
+      opacity: 0.92;
     }
     .orb-ring {
       position: absolute; inset: 0; border-radius: 50%;
@@ -545,6 +547,7 @@
       function startWaveformLoop() {
         if (!waveCtx || waveRaf) return;
         const bins = new Uint8Array(64);
+        let smoothEnergy = 0;
         const draw = () => {
           waveRaf = requestAnimationFrame(draw);
           const w = waveCanvas.width;
@@ -554,54 +557,51 @@
           waveCtx.clearRect(0, 0, w, h);
           if (!isConnected) return;
 
-          wavePhase += 0.045;
+          wavePhase += 0.025;
           const activeAnalyser = isPlayingAudio ? playAnalyser : (!isMuted ? micAnalyser : null);
-          let avg = 0;
+          let bass = 0, mid = 0, treble = 0;
           if (activeAnalyser) {
             activeAnalyser.getByteFrequencyData(bins);
-            for (let i = 0; i < 32; i++) avg += bins[i];
-            avg = avg / (32 * 255);
+            for (let i = 0; i < 6; i++) bass += bins[i];
+            for (let i = 6; i < 18; i++) mid += bins[i];
+            for (let i = 18; i < 36; i++) treble += bins[i];
+            bass /= (6 * 255);
+            mid /= (12 * 255);
+            treble /= (18 * 255);
           }
+          const rawEnergy = Math.min(1, bass * 0.5 + mid * 0.35 + treble * 0.15);
+          smoothEnergy += (rawEnergy - smoothEnergy) * 0.18;
 
-          const baseR = 138;
-          const barCount = 48;
           const isTool = orb.classList.contains("tool") || orb.classList.contains("thinking");
-          const grad = waveCtx.createLinearGradient(0, 0, w, h);
-          if (isTool) {
-            grad.addColorStop(0, "rgba(251, 191, 36, 0.95)");
-            grad.addColorStop(1, "rgba(245, 158, 11, 0.55)");
-          } else if (isPlayingAudio) {
-            grad.addColorStop(0, "rgba(56, 189, 248, 0.95)");
-            grad.addColorStop(0.5, "rgba(129, 140, 248, 0.95)");
-            grad.addColorStop(1, "rgba(192, 132, 252, 0.95)");
-          } else {
-            grad.addColorStop(0, "rgba(52, 211, 153, 0.9)");
-            grad.addColorStop(1, "rgba(56, 189, 248, 0.85)");
-          }
+          const palette = isTool
+            ? ["rgba(251,191,36,0.75)", "rgba(245,158,11,0.65)", "rgba(253,224,71,0.55)"]
+            : isPlayingAudio
+              ? ["rgba(56,189,248,0.8)", "rgba(139,92,246,0.75)", "rgba(232,121,249,0.65)"]
+              : ["rgba(52,211,153,0.75)", "rgba(56,189,248,0.7)", "rgba(99,102,241,0.55)"];
 
           waveCtx.save();
-          waveCtx.strokeStyle = grad;
-          waveCtx.lineWidth = 4.5;
-          waveCtx.lineCap = "round";
+          waveCtx.globalCompositeOperation = "lighter";
 
-          for (let i = 0; i < barCount; i++) {
-            const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
-            const binIdx = Math.floor((i % 24) * 1.1);
-            const raw = activeAnalyser ? bins[binIdx] / 255 : 0;
-            const ambient = 0.08 + 0.06 * Math.sin(wavePhase * 2 + i * 0.4);
-            const amp = isTool
-              ? (0.14 + 0.14 * Math.sin(wavePhase * 3 + i * 0.5))
-              : Math.max(ambient, raw * 0.95 + avg * 0.25);
-            const len = 8 + amp * 52;
-            const x1 = cx + Math.cos(angle) * baseR;
-            const y1 = cy + Math.sin(angle) * baseR;
-            const x2 = cx + Math.cos(angle) * (baseR + len);
-            const y2 = cy + Math.sin(angle) * (baseR + len);
+          // 3 soft orbiting nebula clouds that swell and drift with the voice
+          const bands = [bass, mid, treble];
+          for (let k = 0; k < 3; k++) {
+            const angle = wavePhase * (0.9 + k * 0.35) + k * ((Math.PI * 2) / 3);
+            const bandVal = isTool ? (0.35 + 0.25 * Math.sin(wavePhase * 3 + k * 2)) : bands[k];
+            const orbit = 26 + smoothEnergy * 34 + bandVal * 18;
+            const ox = cx + Math.cos(angle) * orbit;
+            const oy = cy + Math.sin(angle * 0.85) * orbit;
+            const r = 110 + smoothEnergy * 55 + bandVal * 32;
+
+            const grad = waveCtx.createRadialGradient(ox, oy, 10, ox, oy, r);
+            grad.addColorStop(0, palette[k]);
+            grad.addColorStop(0.55, palette[k].replace(/0\.\d+\)/, "0.28)"));
+            grad.addColorStop(1, "rgba(0,0,0,0)");
+            waveCtx.fillStyle = grad;
             waveCtx.beginPath();
-            waveCtx.moveTo(x1, y1);
-            waveCtx.lineTo(x2, y2);
-            waveCtx.stroke();
+            waveCtx.arc(ox, oy, r, 0, Math.PI * 2);
+            waveCtx.fill();
           }
+
           waveCtx.restore();
         };
         waveRaf = requestAnimationFrame(draw);
