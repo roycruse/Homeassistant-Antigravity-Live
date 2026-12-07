@@ -387,6 +387,7 @@
       let playWorkletNode = null;
       let isPlayingAudio = false;
       let bufferStallTimer = null;
+      let toolDotsTimer = null;
       let aiTurnActive = false;
       let lastPlaybackEndMs = 0;
       let bargeInFrames = 0;
@@ -463,6 +464,36 @@
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible" && isConnected) acquireWakeLock();
       });
+
+      function clearToolDotsTimer() {
+        if (toolDotsTimer) {
+          clearInterval(toolDotsTimer);
+          toolDotsTimer = null;
+        }
+      }
+
+      function playToolChime() {
+        if (!playCtx) return;
+        try {
+          if (playCtx.state === "suspended") playCtx.resume();
+          const now = playCtx.currentTime;
+          const notes = [587.33, 880.0]; // D5 -> A5 gentle ascending chime
+          notes.forEach((freq, idx) => {
+            const osc = playCtx.createOscillator();
+            const g = playCtx.createGain();
+            const t0 = now + idx * 0.095;
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(freq, t0);
+            g.gain.setValueAtTime(0.0001, t0);
+            g.gain.linearRampToValueAtTime(0.08, t0 + 0.015);
+            g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
+            osc.connect(g);
+            g.connect(playGain || playCtx.destination);
+            osc.start(t0);
+            osc.stop(t0 + 0.15);
+          });
+        } catch (_) {}
+      }
 
       function clearBufferStallTimer() {
         if (bufferStallTimer) {
@@ -855,10 +886,18 @@
                 ask_antigravity: "Asking Antigravity...",
               };
               const txt = labelMap[msg.name] || `Running ${msg.name}...`;
-              setStatus(txt, "tool", "tool", "Working");
+              playToolChime();
+              setStatus(txt, "tool", "tool", "Working.");
+              clearToolDotsTimer();
+              let dotCount = 1;
+              toolDotsTimer = setInterval(() => {
+                dotCount = (dotCount % 3) + 1;
+                orbLabel.textContent = "Working" + ".".repeat(dotCount);
+              }, 400);
               showToolBanner(txt);
               appendTranscript("tool", "⚙️ " + txt);
             } else if (msg.type === "tool_end") {
+              clearToolDotsTimer();
               hideToolBanner();
               if (isConnected && !isPlayingAudio && !isMuted) {
                 if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
