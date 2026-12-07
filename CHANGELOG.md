@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.2.4] - 2026-12-07
+
+### Improved
+- **Silent Tool Calling (No Filler Stutter):** Updated the Gemini Live system instruction to invoke all tools silently without spoken filler (relying on the UI's spinning progress orb), eliminating mid-sentence pauses during tool-call generation and delivering smooth, unbroken spoken responses once results return.
+
 ## [1.2.3] - 2026-12-07
 
 ### Added
