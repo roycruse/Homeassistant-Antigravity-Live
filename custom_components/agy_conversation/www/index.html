@@ -386,6 +386,7 @@
       let pingInterval = null;
       let playWorkletNode = null;
       let isPlayingAudio = false;
+      let bufferStallTimer = null;
       let aiTurnActive = false;
       let lastPlaybackEndMs = 0;
       let bargeInFrames = 0;
@@ -463,7 +464,15 @@
         if (document.visibilityState === "visible" && isConnected) acquireWakeLock();
       });
 
+      function clearBufferStallTimer() {
+        if (bufferStallTimer) {
+          clearTimeout(bufferStallTimer);
+          bufferStallTimer = null;
+        }
+      }
+
       function stopPlayback() {
+        clearBufferStallTimer();
         if (playWorkletNode) {
           try { playWorkletNode.port.postMessage({ type: "clear" }); } catch (_) {}
         }
@@ -478,6 +487,7 @@
 
       function playPcm24k(arrayBuffer) {
         if (!playCtx || !playWorkletNode) return;
+        clearBufferStallTimer();
         if (playCtx.state === "suspended") playCtx.resume();
         const int16 = new Int16Array(arrayBuffer);
         if (int16.length === 0) return;
@@ -650,11 +660,20 @@
         playWorkletNode.port.onmessage = (ev) => {
           if (ev.data && ev.data.type === "state") {
             isPlayingAudio = !!ev.data.playing;
-            if (!isPlayingAudio) {
+            if (isPlayingAudio) {
+              clearBufferStallTimer();
+            } else {
               lastPlaybackEndMs = Date.now();
               bargeInFrames = 0;
               if (isConnected && !isMuted) {
-                if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
+                if (aiTurnActive) {
+                  clearBufferStallTimer();
+                  bufferStallTimer = setTimeout(() => {
+                    if (isConnected && aiTurnActive && !isPlayingAudio) {
+                      setStatus("Waiting for audio stream...", "live", "thinking", "Buffering...");
+                    }
+                  }, 500);
+                } else if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
                   setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
                 } else {
                   setStatus("Listening — talk naturally", "live", "listening", "Listening");
@@ -819,10 +838,14 @@
               appendTranscript("ai", msg.text);
             } else if (msg.type === "turn_complete") {
               aiTurnActive = false;
+              clearBufferStallTimer();
               currentUserBubble = null;
               currentAiBubble = null;
               if (!isPlayingAudio) {
                 lastPlaybackEndMs = Date.now();
+                if (isConnected && !isMuted) {
+                  setStatus("Listening — talk naturally", "live", "listening", "Listening");
+                }
               }
             } else if (msg.type === "tool_start") {
               const labelMap = {

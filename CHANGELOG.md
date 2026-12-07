@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.2.3] - 2026-12-07
+
+### Added
+- **Mid-Stream Audio Buffering Indicator:** When the AudioWorklet ring buffer drains mid-turn for more than 500 ms (e.g., during an upstream Gemini Live cloud pause), the orb now displays the spinning loader with a **"Buffering..."** label instead of prematurely reverting to "Listening".
+
 ## [1.2.2] - 2026-12-07
 
 ### Improved
