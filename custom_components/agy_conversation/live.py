@@ -792,13 +792,32 @@ class AgyLiveWebSocketView(HomeAssistantView):
                 )
 
                 in_flight_calls: dict[str, asyncio.Future[Any]] = {}
+                recent_calls: dict[str, tuple[float, Any]] = {}
                 pending_tool_responses: list[dict[str, Any]] = []
                 in_flight_batches = 0
+                flush_task: asyncio.Task[Any] | None = None
+
+                async def _delayed_flush() -> None:
+                    await asyncio.sleep(0.35)
+                    if in_flight_batches == 0 and pending_tool_responses and not gemini_ws.closed:
+                        batch_to_send = list(pending_tool_responses)
+                        pending_tool_responses.clear()
+                        await gemini_ws.send_str(
+                            json.dumps({"toolResponse": {"functionResponses": batch_to_send}})
+                        )
 
                 async def run_tool_calls(function_calls: list[dict[str, Any]]) -> None:
-                    nonlocal in_flight_batches
+                    nonlocal in_flight_batches, flush_task
+                    if flush_task is not None and not flush_task.done():
+                        flush_task.cancel()
+                        flush_task = None
                     in_flight_batches += 1
                     try:
+                        now_mono = time.monotonic()
+                        for k in list(recent_calls.keys()):
+                            if (now_mono - recent_calls[k][0]) > 5.0:
+                                recent_calls.pop(k, None)
+
                         for fc in function_calls:
                             fn_id = str(fc.get("id") or "")
                             fn_name = str(fc.get("name") or "")
@@ -806,6 +825,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                             dedup_key = f"{fn_name}:{json.dumps(fn_args, sort_keys=True)}"
 
                             existing_fut = in_flight_calls.get(dedup_key)
+                            cached = recent_calls.get(dedup_key)
                             if existing_fut is not None and not existing_fut.done():
                                 await log_live(
                                     f"TOOL_CALL_DEDUP {fn_name} args={json.dumps(fn_args)[:300]}"
@@ -814,6 +834,11 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                     res = await asyncio.shield(existing_fut)
                                 except Exception as err:  # noqa: BLE001
                                     res = {"error": str(err)}
+                            elif cached is not None and (time.monotonic() - cached[0]) <= 5.0:
+                                await log_live(
+                                    f"TOOL_CALL_CACHED {fn_name} args={json.dumps(fn_args)[:300]}"
+                                )
+                                res = cached[1]
                             else:
                                 loop = asyncio.get_running_loop()
                                 fut: asyncio.Future[Any] = loop.create_future()
@@ -838,6 +863,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                         expected_token,
                                         on_thought=_emit_thought,
                                     )
+                                    recent_calls[dedup_key] = (time.monotonic(), res)
                                     if not fut.done():
                                         fut.set_result(res)
                                 except asyncio.CancelledError:
@@ -863,11 +889,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                     finally:
                         in_flight_batches -= 1
                         if in_flight_batches == 0 and pending_tool_responses and not gemini_ws.closed:
-                            batch_to_send = list(pending_tool_responses)
-                            pending_tool_responses.clear()
-                            await gemini_ws.send_str(
-                                json.dumps({"toolResponse": {"functionResponses": batch_to_send}})
-                            )
+                            flush_task = asyncio.create_task(_delayed_flush())
 
                 async def client_to_gemini() -> None:
                     last_cam_save = 0.0

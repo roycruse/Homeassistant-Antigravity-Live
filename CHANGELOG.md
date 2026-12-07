@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.1] - 2026-12-07
+
+### Fixed
+- **5-Second Tool Dedup Cache & 350 ms `toolResponse` Debounce:** Fast sequential HA tool calls (finishing in ~40 ms) were previously flushing separate `toolResponse` payloads before the next call arrived, causing Gemini Live to speak duplicate replies. Added a 5-second recent-call cache and a 350 ms debounce window before flushing `toolResponse` so sequential tool bursts coalesce into one single reply.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added
