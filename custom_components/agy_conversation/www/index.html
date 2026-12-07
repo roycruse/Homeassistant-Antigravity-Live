@@ -384,8 +384,8 @@
       let callStartMs = 0;
       let timerInterval = null;
       let pingInterval = null;
-      let nextPlayTime = 0;
-      let activeSources = [];
+      let playWorkletNode = null;
+      let isPlayingAudio = false;
       let aiTurnActive = false;
       let lastPlaybackEndMs = 0;
       let bargeInFrames = 0;
@@ -464,12 +464,11 @@
       });
 
       function stopPlayback() {
-        for (const src of activeSources) {
-          try { src.stop(); } catch (_) {}
+        if (playWorkletNode) {
+          try { playWorkletNode.port.postMessage({ type: "clear" }); } catch (_) {}
         }
-        activeSources = [];
+        isPlayingAudio = false;
         aiTurnActive = false;
-        nextPlayTime = 0;
         lastPlaybackEndMs = 0;
         bargeInFrames = 0;
         if (isConnected && !isMuted) {
@@ -478,45 +477,21 @@
       }
 
       function playPcm24k(arrayBuffer) {
-        if (!playCtx) return;
+        if (!playCtx || !playWorkletNode) return;
         if (playCtx.state === "suspended") playCtx.resume();
         const int16 = new Int16Array(arrayBuffer);
         if (int16.length === 0) return;
         const float32 = new Float32Array(int16.length);
         for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768.0;
-
-        const audioBuf = playCtx.createBuffer(1, float32.length, 24000);
-        audioBuf.getChannelData(0).set(float32);
-
-        const src = playCtx.createBufferSource();
-        src.buffer = audioBuf;
-        src.connect(playGain || playCtx.destination);
-
-        const now = playCtx.currentTime;
-        if (nextPlayTime < now) nextPlayTime = now + 0.12;
-        src.start(nextPlayTime);
-        nextPlayTime += audioBuf.duration;
-
-        activeSources.push(src);
-        const isSpeaker = getEchoMode() === "speaker";
-        const speakHint = isSpeaker
-          ? "AGY is speaking (tap orb to interrupt)"
-          : "AGY is speaking (interrupt anytime)";
-        setStatus(speakHint, "live", "speaking", isSpeaker ? "Tap to interrupt" : "Speaking");
-        src.onended = () => {
-          activeSources = activeSources.filter((s) => s !== src);
-          if (activeSources.length === 0) {
-            lastPlaybackEndMs = Date.now();
-            bargeInFrames = 0;
-            if (isConnected && !isMuted) {
-              if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
-                setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
-              } else {
-                setStatus("Listening — talk naturally", "live", "listening", "Listening");
-              }
-            }
-          }
-        };
+        if (!isPlayingAudio) {
+          isPlayingAudio = true;
+          const isSpeaker = getEchoMode() === "speaker";
+          const speakHint = isSpeaker
+            ? "AGY is speaking (tap orb to interrupt)"
+            : "AGY is speaking (interrupt anytime)";
+          setStatus(speakHint, "live", "speaking", isSpeaker ? "Tap to interrupt" : "Speaking");
+        }
+        playWorkletNode.port.postMessage({ type: "pcm", samples: float32 }, [float32.buffer]);
       }
 
       function setupMediaSession() {
@@ -567,7 +542,7 @@
           const unlockAudio = () => {
             if (captureCtx && captureCtx.state === "suspended") captureCtx.resume().catch(() => {});
             if (playCtx && playCtx.state === "suspended") playCtx.resume().catch(() => {});
-            if (isConnected && !isMuted && !aiTurnActive && activeSources.length === 0) {
+            if (isConnected && !isMuted && !aiTurnActive && !isPlayingAudio) {
               setStatus("Listening — talk naturally", "live", "listening", "Listening");
             }
           };
@@ -579,6 +554,116 @@
         playGain = playCtx.createGain();
         playGain.gain.value = 0.85;
         playGain.connect(playCtx.destination);
+
+        // Continuous AudioWorklet ring buffer for glitch-free 24kHz PCM playback
+        const playerWorkletCode = `
+          class Pcm24kPlayer extends AudioWorkletProcessor {
+            constructor() {
+              super();
+              this._cap = 24000 * 30;
+              this._ring = new Float32Array(this._cap);
+              this._read = 0;
+              this._write = 0;
+              this._avail = 0;
+              this._frac = 0;
+              this._step = 24000 / sampleRate;
+              this._prebuf = 2400; // 100ms at 24kHz
+              this._buffering = true;
+              this._playing = false;
+              this.port.onmessage = (ev) => {
+                const msg = ev.data;
+                if (msg.type === "clear") {
+                  this._read = 0;
+                  this._write = 0;
+                  this._avail = 0;
+                  this._frac = 0;
+                  this._buffering = true;
+                  if (this._playing) {
+                    this._playing = false;
+                    this.port.postMessage({ type: "state", playing: false });
+                  }
+                } else if (msg.type === "pcm" && msg.samples) {
+                  const s = msg.samples;
+                  for (let i = 0; i < s.length; i++) {
+                    this._ring[this._write] = s[i];
+                    this._write = (this._write + 1) % this._cap;
+                    if (this._avail < this._cap) {
+                      this._avail++;
+                    } else {
+                      this._read = (this._read + 1) % this._cap;
+                    }
+                  }
+                }
+              };
+            }
+            process(inputs, outputs) {
+              const out = outputs[0] && outputs[0][0];
+              if (!out) return true;
+              if (this._buffering) {
+                if (this._avail >= this._prebuf) {
+                  this._buffering = false;
+                  if (!this._playing) {
+                    this._playing = true;
+                    this.port.postMessage({ type: "state", playing: true });
+                  }
+                } else {
+                  out.fill(0);
+                  return true;
+                }
+              }
+              for (let i = 0; i < out.length; i++) {
+                if (this._avail <= 1) {
+                  out.fill(0, i);
+                  this._buffering = true;
+                  if (this._playing) {
+                    this._playing = false;
+                    this.port.postMessage({ type: "state", playing: false });
+                  }
+                  break;
+                }
+                const s0 = this._ring[this._read];
+                const s1 = this._ring[(this._read + 1) % this._cap];
+                out[i] = s0 + (s1 - s0) * this._frac;
+                this._frac += this._step;
+                const adv = Math.floor(this._frac);
+                if (adv > 0) {
+                  this._frac -= adv;
+                  const stepAdv = Math.min(adv, this._avail);
+                  this._read = (this._read + stepAdv) % this._cap;
+                  this._avail -= stepAdv;
+                }
+              }
+              return true;
+            }
+          }
+          registerProcessor("pcm24k-player", Pcm24kPlayer);
+        `;
+        const playerBlob = new Blob([playerWorkletCode], { type: "application/javascript" });
+        const playerUrl = URL.createObjectURL(playerBlob);
+        await playCtx.audioWorklet.addModule(playerUrl);
+        URL.revokeObjectURL(playerUrl);
+        playWorkletNode = new AudioWorkletNode(playCtx, "pcm24k-player", {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        playWorkletNode.port.onmessage = (ev) => {
+          if (ev.data && ev.data.type === "state") {
+            isPlayingAudio = !!ev.data.playing;
+            if (!isPlayingAudio) {
+              lastPlaybackEndMs = Date.now();
+              bargeInFrames = 0;
+              if (isConnected && !isMuted) {
+                if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
+                  setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
+                } else {
+                  setStatus("Listening — talk naturally", "live", "listening", "Listening");
+                }
+              }
+            }
+          }
+        };
+        playWorkletNode.connect(playGain);
 
         // Ultra-quiet oscillator keeps Bluetooth / Android audio pipeline warm
         const gain = playCtx.createGain();
@@ -634,7 +719,7 @@
           if (!isConnected || isMuted) return;
           const aiSpeaking =
             aiTurnActive ||
-            activeSources.length > 0 ||
+            isPlayingAudio ||
             (Date.now() - lastPlaybackEndMs < PLAYBACK_TAIL_MS);
           if (aiSpeaking) {
             if (getEchoMode() === "speaker") {
@@ -655,7 +740,7 @@
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(pcm);
           }
-          if (activeSources.length === 0) {
+          if (!isPlayingAudio) {
             const scale = 1 + Math.min(0.28, rms * 2.4);
             orbRing.style.transform = `scale(${scale.toFixed(3)})`;
           }
@@ -736,7 +821,7 @@
               aiTurnActive = false;
               currentUserBubble = null;
               currentAiBubble = null;
-              if (activeSources.length === 0) {
+              if (!isPlayingAudio) {
                 lastPlaybackEndMs = Date.now();
               }
             } else if (msg.type === "tool_start") {
@@ -752,7 +837,7 @@
               appendTranscript("tool", "⚙️ " + txt);
             } else if (msg.type === "tool_end") {
               hideToolBanner();
-              if (isConnected && activeSources.length === 0 && !isMuted) {
+              if (isConnected && !isPlayingAudio && !isMuted) {
                 if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
                 setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
               } else {
@@ -796,6 +881,7 @@
         if (pingInterval) { clearInterval(pingInterval); pingInterval = null; }
         if (ws) { try { ws.close(); } catch (_) {} ws = null; }
         if (workletNode) { try { workletNode.disconnect(); } catch (_) {} workletNode = null; }
+        if (playWorkletNode) { try { playWorkletNode.disconnect(); } catch (_) {} playWorkletNode = null; }
         if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
         if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
         if (captureCtx) { try { captureCtx.close(); } catch (_) {} captureCtx = null; }
@@ -999,7 +1085,7 @@
       $("orbWrap").addEventListener("click", () => {
         if (!isConnected) {
           startCall();
-        } else if (aiTurnActive || activeSources.length > 0) {
+        } else if (aiTurnActive || isPlayingAudio) {
           // Tap orb while AGY is talking to interrupt cleanly without echo loops
           stopPlayback();
         } else {

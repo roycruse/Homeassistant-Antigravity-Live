@@ -5,6 +5,12 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.2.2] - 2026-12-07
+
+### Improved
+- **Continuous AudioWorklet Ring Buffer Playback:** Replaced per-chunk `AudioBufferSourceNode` scheduling in `/agy-live` with a dedicated `Pcm24kPlayer` AudioWorklet ring buffer (100 ms pre-buffer, smooth linear resampling on the audio thread, instant zero-lag clear on interrupt, and zero per-chunk DOM updates).
+- **Entity-ID Existence Safeguard (`call_ha_service`):** Verified supplied `entity_id` values against `hass.states` before executing service calls; non-existent guessed entity IDs are immediately rejected with a list of matching entities in the same domain so Gemini Live self-corrects on the spot.
+
 ## [1.2.1] - 2026-12-07
 
 ### Fixed

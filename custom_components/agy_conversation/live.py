@@ -467,7 +467,32 @@ async def _execute_tool(
             except json.JSONDecodeError as err:
                 return {"error": f"invalid service_data_json: {err}"}
         if args.get("entity_id"):
-            data["entity_id"] = str(args["entity_id"])
+            data["entity_id"] = str(args["entity_id"]).strip()
+        if "entity_id" in data:
+            raw_eids = data["entity_id"]
+            eids = [raw_eids] if isinstance(raw_eids, str) else list(raw_eids)
+            missing = [eid for eid in eids if hass.states.get(eid) is None]
+            if missing:
+                tokens = [
+                    t
+                    for eid in missing
+                    for t in eid.split(".", 1)[-1].replace("_", " ").lower().split()
+                    if len(t) >= 2
+                ]
+                candidates = [
+                    st.entity_id
+                    for st in hass.states.async_all(domain)
+                    if not tokens
+                    or any(
+                        t in st.entity_id.lower()
+                        or t in str(st.attributes.get("friendly_name", "")).lower()
+                        for t in tokens
+                    )
+                ][:8]
+                return {
+                    "error": f"Entity ID not found in Home Assistant: {missing}. Do NOT guess entity IDs — retry with one of the matching entities below or call get_ha_states.",
+                    "matching_entities": candidates,
+                }
         await hass.services.async_call(domain, service, data, blocking=True)
         return {"status": "ok", "called": f"{domain}.{service}", "data": data}
 
