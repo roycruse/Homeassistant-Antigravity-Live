@@ -465,7 +465,6 @@
       let isPlayingAudio = false;
       let bufferStallTimer = null;
       let typingBubble = null;
-      let typingThoughtTimer = null;
       let activeToolsCount = 0;
       let aiTurnActive = false;
       let lastPlaybackEndMs = 0;
@@ -544,36 +543,6 @@
         if (document.visibilityState === "visible" && isConnected) acquireWakeLock();
       });
 
-      const THOUGHT_MESSAGES = {
-        ask_antigravity: [
-          "Connecting to Antigravity...",
-          "Inspecting Home Assistant state...",
-          "Reviewing configuration & logs...",
-          "Analysing system context...",
-          "Working through the details...",
-          "Preparing your response...",
-        ],
-        get_ha_states: [
-          "Reading live entity states...",
-          "Checking sensor values...",
-          "Formatting summary...",
-        ],
-        get_recent_activity: [
-          "Querying recorder history...",
-          "Tracing recent state changes...",
-          "Preparing summary...",
-        ],
-        call_ha_service: [
-          "Sending service command...",
-          "Confirming device state...",
-        ],
-        default: [
-          "Working on your request...",
-          "Gathering details...",
-          "Almost ready...",
-        ],
-      };
-
       function setTypingThought(text) {
         if (!typingBubble) return;
         const wrap = typingBubble.querySelector(".typing-thought-wrap");
@@ -590,7 +559,7 @@
         });
       }
 
-      function showTypingBubble(toolName) {
+      function showTypingBubble(initialText) {
         hideTypingBubble();
         typingBubble = document.createElement("div");
         typingBubble.className = "msg typing";
@@ -598,23 +567,13 @@
           '<span class="typing-dots"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>' +
           '<span class="typing-thought-wrap"></span>';
         transcriptEl.appendChild(typingBubble);
-        const list = THOUGHT_MESSAGES[toolName] || THOUGHT_MESSAGES.default;
-        let idx = 0;
-        setTypingThought(list[0]);
-        if (list.length > 1) {
-          typingThoughtTimer = setInterval(() => {
-            idx = (idx + 1) % list.length;
-            setTypingThought(list[idx]);
-          }, 2400);
-        }
-        transcriptEl.scrollTop = transcriptEl.scrollHeight;
+        if (initialText) setTypingThought(initialText);
+        requestAnimationFrame(() => {
+          transcriptEl.scrollTop = transcriptEl.scrollHeight;
+        });
       }
 
       function hideTypingBubble() {
-        if (typingThoughtTimer) {
-          clearInterval(typingThoughtTimer);
-          typingThoughtTimer = null;
-        }
         if (typingBubble) {
           typingBubble.remove();
           typingBubble = null;
@@ -1130,14 +1089,20 @@
               showToolBanner(txt);
               activeToolsCount++;
               appendTranscript("tool", "⚙️ " + txt);
-              showTypingBubble(msg.name);
+              if (!typingBubble) {
+                showTypingBubble(txt);
+              } else {
+                setTypingThought(txt);
+              }
+            } else if (msg.type === "tool_thought") {
+              if (!typingBubble) {
+                showTypingBubble(msg.text);
+              } else {
+                setTypingThought(msg.text);
+              }
             } else if (msg.type === "tool_end") {
               activeToolsCount = Math.max(0, activeToolsCount - 1);
               if (activeToolsCount === 0) {
-                if (typingThoughtTimer) {
-                  clearInterval(typingThoughtTimer);
-                  typingThoughtTimer = null;
-                }
                 setTypingThought("Composing spoken reply...");
                 hideToolBanner();
               }

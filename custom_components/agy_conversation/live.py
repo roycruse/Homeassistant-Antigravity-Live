@@ -452,6 +452,7 @@ async def _execute_tool(
     args: dict[str, Any],
     bridge_url: str,
     bridge_token: str,
+    on_thought: Any = None,
 ) -> dict[str, Any]:
     """Execute one Gemini Live function call."""
     if name == "get_ha_states":
@@ -522,15 +523,45 @@ async def _execute_tool(
             "Content-Type": "application/json",
         }
         async with session.post(
-            f"{bridge_url}/chat",
+            f"{bridge_url}/chat_stream",
             json=payload,
             headers=headers,
             timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
         ) as resp:
+            if resp.status == 404:
+                # Fallback for older bridge without /chat_stream
+                async with session.post(
+                    f"{bridge_url}/chat",
+                    json=payload,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                ) as fb_resp:
+                    if fb_resp.status != 200:
+                        body = await fb_resp.text()
+                        return {"error": f"AGY bridge HTTP {fb_resp.status}: {body[:200]}"}
+                    data = await fb_resp.json()
+                    return {
+                        "status": data.get("status"),
+                        "response": data.get("speech") or data.get("raw") or "Done.",
+                        "duration_seconds": data.get("duration_seconds"),
+                    }
             if resp.status != 200:
                 body = await resp.text()
                 return {"error": f"AGY bridge HTTP {resp.status}: {body[:200]}"}
-            data = await resp.json()
+            final_data: dict[str, Any] | None = None
+            async for raw_line in resp.content:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("type") == "thought" and ev.get("text") and on_thought:
+                    await on_thought(str(ev["text"]))
+                elif ev.get("type") == "result":
+                    final_data = ev
+            data = final_data or {}
             return {
                 "status": data.get("status"),
                 "response": data.get("speech") or data.get("raw") or "Done.",
@@ -793,9 +824,19 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                 await send_client_json(
                                     {"type": "tool_start", "name": fn_name, "args": fn_args}
                                 )
+                                async def _emit_thought(thought_text: str) -> None:
+                                    await send_client_json(
+                                        {"type": "tool_thought", "name": fn_name, "text": thought_text}
+                                    )
+
                                 try:
                                     res = await _execute_tool(
-                                        hass, fn_name, fn_args, bridge_url, expected_token
+                                        hass,
+                                        fn_name,
+                                        fn_args,
+                                        bridge_url,
+                                        expected_token,
+                                        on_thought=_emit_thought,
                                     )
                                     if not fut.done():
                                         fut.set_result(res)

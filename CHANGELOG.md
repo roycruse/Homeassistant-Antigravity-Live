@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.0] - 2026-12-07
+
+### Added
+- **Real-Time Live Thought & Execution Streaming:** Added `POST /chat_stream` to the AGY bridge (`bridge/server.py`) using `agy --output-format stream-json` NDJSON streaming, wired `live.py` to forward live `tool_thought` events over the WebSocket as Antigravity runs commands, reads/edits files, and thinks, and removed the static rotating placeholder phrases from `index.html`.
+
 ## [1.3.7] - 2026-12-07
 
 ### Fixed
