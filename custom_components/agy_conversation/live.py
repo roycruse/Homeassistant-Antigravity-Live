@@ -979,6 +979,18 @@ class AgyLiveWebSocketView(HomeAssistantView):
 
                             if "outputTranscription" in sc:
                                 txt = sc["outputTranscription"].get("text") or ""
+                                # Strip leaked Gemini Live internal tool-call tokens (e.g. "ಮcall:tool{...}")
+                                if "call:" in txt:
+                                    txt = re.sub(
+                                        r"[^\x00-\x7F]*call:[a-zA-Z0-9_]+\{[^}]*\}",
+                                        "",
+                                        txt,
+                                    )
+                                    txt = re.sub(
+                                        r"[^\x00-\x7F]*call:[a-zA-Z0-9_]+\{[a-zA-Z0-9_:.,\"'\-\s]*?(?=[A-Z][a-z]|\s*$)",
+                                        "",
+                                        txt,
+                                    )
                                 if txt:
                                     if user_buf:
                                         await log_live("USER: " + "".join(user_buf).strip())

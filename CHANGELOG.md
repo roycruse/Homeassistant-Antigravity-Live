@@ -5,6 +5,12 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.3.4] - 2026-12-07
+
+### Fixed
+- **Strip Leaked Internal Tool-Call Tokens:** Filtered out leaked Gemini Live `call:tool_name{...}` internal tokens from `outputTranscription` in `live.py` so raw tool syntax never appears in the chat transcript.
+- **Persistent Thought-Process Bubble During Tool Calls:** Tracked `activeToolsCount` in `index.html` so early filler transcripts from Gemini Live no longer dismiss the scrolling thought-process typing bubble while Antigravity or HA tools are still running.
+
 ## [1.3.3] - 2026-12-07
 
 ### Improved

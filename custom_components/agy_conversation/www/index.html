@@ -454,6 +454,7 @@
       let bufferStallTimer = null;
       let typingBubble = null;
       let typingThoughtTimer = null;
+      let activeToolsCount = 0;
       let aiTurnActive = false;
       let lastPlaybackEndMs = 0;
       let bargeInFrames = 0;
@@ -1076,11 +1077,19 @@
             } else if (msg.type === "input_transcript") {
               appendTranscript("user", msg.text);
             } else if (msg.type === "output_transcript") {
-              hideTypingBubble();
+              if (activeToolsCount <= 0) {
+                hideTypingBubble();
+              }
               aiTurnActive = true;
               appendTranscript("ai", msg.text);
+              if (activeToolsCount > 0 && typingBubble) {
+                transcriptEl.appendChild(typingBubble);
+                scrollTranscript();
+              }
             } else if (msg.type === "turn_complete") {
-              hideTypingBubble();
+              if (activeToolsCount <= 0) {
+                hideTypingBubble();
+              }
               aiTurnActive = false;
               clearBufferStallTimer();
               currentUserBubble = null;
@@ -1102,15 +1111,19 @@
               playToolChime();
               setStatus(txt, "tool", "tool", "Working");
               showToolBanner(txt);
+              activeToolsCount++;
               appendTranscript("tool", "⚙️ " + txt);
               showTypingBubble(msg.name);
             } else if (msg.type === "tool_end") {
-              if (typingThoughtTimer) {
-                clearInterval(typingThoughtTimer);
-                typingThoughtTimer = null;
+              activeToolsCount = Math.max(0, activeToolsCount - 1);
+              if (activeToolsCount === 0) {
+                if (typingThoughtTimer) {
+                  clearInterval(typingThoughtTimer);
+                  typingThoughtTimer = null;
+                }
+                setTypingThought("Composing spoken reply...");
+                hideToolBanner();
               }
-              setTypingThought("Composing spoken reply...");
-              hideToolBanner();
               if (isConnected && !isPlayingAudio && !isMuted) {
                 if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
                 setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
