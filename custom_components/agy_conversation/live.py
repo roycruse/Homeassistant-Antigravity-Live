@@ -510,11 +510,19 @@ class AgyLivePageView(HomeAssistantView):
     requires_auth = False
 
     async def get(self, request: web.Request) -> web.StreamResponse:
+        hass: HomeAssistant = request.app["hass"]
         html_path = WWW_DIR / "index.html"
-        if not html_path.is_file():
+
+        def _read_index() -> str | None:
+            if not html_path.is_file():
+                return None
+            return html_path.read_text(encoding="utf-8")
+
+        html = await hass.async_add_executor_job(_read_index)
+        if html is None:
             return web.Response(status=404, text="AGY Live UI missing.")
         return web.Response(
-            text=html_path.read_text(encoding="utf-8"),
+            text=html,
             content_type="text/html",
             headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
         )

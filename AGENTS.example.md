@@ -36,4 +36,4 @@
 ## Session Diary
 
 ### YYYY-MM-DD — Initial Setup
-- Installed Home Assistant Antigravity Live (`v0.0.1`) and created initial `AGENTS.md`.
+- Installed Home Assistant Antigravity Live (`v1.0.0`) and created initial `AGENTS.md`.

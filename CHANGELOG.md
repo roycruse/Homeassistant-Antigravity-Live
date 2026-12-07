@@ -5,6 +5,14 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.0.0] - 2026-12-07
+
+### Fixed
+- Offloaded `AgyLivePageView.get()` (`index.html` filesystem check & read) to Home Assistant's executor thread (`hass.async_add_executor_job`), eliminating all `homeassistant.util.loop` blocking I/O warnings.
+
+### Changed
+- Promoted **Home Assistant Antigravity Live** to `v1.0.0` stable release after end-to-end verification of real-time voice, vision, uploads, Direct Mode, live HA/SQLite tools, and zero-warning HA Core operation.
+
 ## [0.0.1] - 2026-12-07
 
 ### Added
