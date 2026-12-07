@@ -760,39 +760,73 @@ class AgyLiveWebSocketView(HomeAssistantView):
                     f"SESSION_START model={model} voice={voice} lang={speech_cfg.get('languageCode', 'auto')} direct={int(direct_mode)}"
                 )
 
-                async def run_tool_calls(function_calls: list[dict[str, Any]]) -> None:
-                    responses: list[dict[str, Any]] = []
-                    for fc in function_calls:
-                        fn_id = str(fc.get("id") or "")
-                        fn_name = str(fc.get("name") or "")
-                        fn_args = fc.get("args") or {}
-                        await log_live(f"TOOL_CALL {fn_name} args={json.dumps(fn_args)[:300]}")
-                        await send_client_json(
-                            {"type": "tool_start", "name": fn_name, "args": fn_args}
-                        )
-                        try:
-                            res = await _execute_tool(
-                                hass, fn_name, fn_args, bridge_url, expected_token
-                            )
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as err:  # noqa: BLE001
-                            _LOGGER.exception("AGY Live tool %s failed: %s", fn_name, err)
-                            res = {"error": str(err)}
-                        finally:
-                            await send_client_json({"type": "tool_end", "name": fn_name})
+                in_flight_calls: dict[str, asyncio.Future[Any]] = {}
+                pending_tool_responses: list[dict[str, Any]] = []
+                in_flight_batches = 0
 
-                        responses.append(
-                            {
-                                "id": fn_id,
-                                "name": fn_name,
-                                "response": {"result": res},
-                            }
-                        )
-                    if not gemini_ws.closed:
-                        await gemini_ws.send_str(
-                            json.dumps({"toolResponse": {"functionResponses": responses}})
-                        )
+                async def run_tool_calls(function_calls: list[dict[str, Any]]) -> None:
+                    nonlocal in_flight_batches
+                    in_flight_batches += 1
+                    try:
+                        for fc in function_calls:
+                            fn_id = str(fc.get("id") or "")
+                            fn_name = str(fc.get("name") or "")
+                            fn_args = fc.get("args") or {}
+                            dedup_key = f"{fn_name}:{json.dumps(fn_args, sort_keys=True)}"
+
+                            existing_fut = in_flight_calls.get(dedup_key)
+                            if existing_fut is not None and not existing_fut.done():
+                                await log_live(
+                                    f"TOOL_CALL_DEDUP {fn_name} args={json.dumps(fn_args)[:300]}"
+                                )
+                                try:
+                                    res = await asyncio.shield(existing_fut)
+                                except Exception as err:  # noqa: BLE001
+                                    res = {"error": str(err)}
+                            else:
+                                loop = asyncio.get_running_loop()
+                                fut: asyncio.Future[Any] = loop.create_future()
+                                in_flight_calls[dedup_key] = fut
+                                await log_live(
+                                    f"TOOL_CALL {fn_name} args={json.dumps(fn_args)[:300]}"
+                                )
+                                await send_client_json(
+                                    {"type": "tool_start", "name": fn_name, "args": fn_args}
+                                )
+                                try:
+                                    res = await _execute_tool(
+                                        hass, fn_name, fn_args, bridge_url, expected_token
+                                    )
+                                    if not fut.done():
+                                        fut.set_result(res)
+                                except asyncio.CancelledError:
+                                    if not fut.done():
+                                        fut.cancel()
+                                    raise
+                                except Exception as err:  # noqa: BLE001
+                                    _LOGGER.exception("AGY Live tool %s failed: %s", fn_name, err)
+                                    res = {"error": str(err)}
+                                    if not fut.done():
+                                        fut.set_result(res)
+                                finally:
+                                    in_flight_calls.pop(dedup_key, None)
+                                    await send_client_json({"type": "tool_end", "name": fn_name})
+
+                            pending_tool_responses.append(
+                                {
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {"result": res},
+                                }
+                            )
+                    finally:
+                        in_flight_batches -= 1
+                        if in_flight_batches == 0 and pending_tool_responses and not gemini_ws.closed:
+                            batch_to_send = list(pending_tool_responses)
+                            pending_tool_responses.clear()
+                            await gemini_ws.send_str(
+                                json.dumps({"toolResponse": {"functionResponses": batch_to_send}})
+                            )
 
                 async def client_to_gemini() -> None:
                     last_cam_save = 0.0

@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.3.7] - 2026-12-07
+
+### Fixed
+- **Deduplicate Concurrent Tool Calls & Coalesce `toolResponse` Payloads:** Added in-flight tool-call deduplication and response batching in `live.py` so back-to-back Gemini Live `toolCall` messages never execute duplicate work or trigger twin spoken replies.
+
 ## [1.3.6] - 2026-12-07
 
 ### Fixed
