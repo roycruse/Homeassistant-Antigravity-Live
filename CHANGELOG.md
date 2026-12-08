@@ -5,6 +5,14 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.6] - 2026-12-08
+
+### Added
+- **Messenger-Style Sender Icons & Color-Coded Speech Bubbles (`www/index.html`):** Distinguished every response source visually in the chat transcript with its own circular SVG avatar badge, sender label, and speech bubble color:
+  - **Gemini Live:** 4-point Gemini sparkle icon + violet-indigo speech bubble.
+  - **Antigravity:** stylized Antigravity delta-orbit icon + emerald-teal speech bubble (also displayed alongside the live task thinking bubble).
+  - **Home Assistant:** Home Assistant house icon + sky-cyan speech bubble for turns answered via HA tools (`get_ha_states`, `get_recent_activity`, `call_ha_service`).
+
 ## [1.4.5] - 2026-12-08
 
 ### Improved

@@ -128,30 +128,94 @@
       max-width: 88%; word-wrap: break-word;
     }
     .msg.user {
-      align-self: flex-end; background: rgba(96, 165, 250, 0.18);
-      border: 1px solid rgba(96, 165, 250, 0.32);
+      align-self: flex-end;
+      background: rgba(59, 130, 246, 0.24);
+      border: 1px solid rgba(96, 165, 250, 0.42);
+      border-bottom-right-radius: 5px;
     }
-    .msg.ai {
-      align-self: flex-start; background: var(--surface);
-      border: 1px solid var(--border);
+    .msg-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      max-width: 92%;
+      align-self: flex-start;
     }
+    .msg-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      flex: 0 0 26px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 2px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+    .msg-avatar svg { width: 15px; height: 15px; display: block; }
+    .msg-avatar.gemini {
+      background: linear-gradient(135deg, rgba(96, 165, 250, 0.28), rgba(167, 139, 250, 0.35));
+      border: 1px solid rgba(167, 139, 250, 0.55);
+      color: #ddd6fe;
+    }
+    .msg-avatar.antigravity {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(52, 211, 153, 0.35));
+      border: 1px solid rgba(52, 211, 153, 0.55);
+      color: #a7f3d0;
+    }
+    .msg-avatar.ha {
+      background: linear-gradient(135deg, rgba(24, 188, 242, 0.28), rgba(56, 189, 248, 0.35));
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      color: #bae6fd;
+    }
+    .msg-row .msg.ai {
+      max-width: 100%;
+      border-bottom-left-radius: 5px;
+    }
+    .msg.ai.gemini {
+      background: rgba(139, 92, 246, 0.14);
+      border: 1px solid rgba(167, 139, 250, 0.34);
+    }
+    .msg.ai.antigravity {
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.36);
+    }
+    .msg.ai.ha {
+      background: rgba(24, 188, 242, 0.13);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+    }
+    .msg-sender {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-bottom: 3px;
+      opacity: 0.92;
+    }
+    .msg.ai.gemini .msg-sender { color: #c4b5fd; }
+    .msg.ai.antigravity .msg-sender { color: #6ee7b7; }
+    .msg.ai.ha .msg-sender { color: #7dd3fc; }
+    .msg-body { white-space: pre-wrap; word-wrap: break-word; }
     .msg.tool {
       align-self: center; font-size: 12px; color: var(--amber);
       background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.25);
       padding: 5px 12px; border-radius: 999px;
     }
+    .msg-row.typing-row {
+      width: min(94%, 470px);
+      max-width: 94%;
+      flex: 0 0 auto;
+      margin-bottom: 6px;
+    }
     .msg.typing {
       align-self: flex-start;
-      flex: 0 0 auto;
+      flex: 1 1 auto;
+      min-width: 0;
       background: rgba(15, 23, 42, 0.88);
-      border: 1px solid rgba(148, 163, 184, 0.18);
+      border: 1px solid rgba(52, 211, 153, 0.28);
+      border-bottom-left-radius: 5px;
       display: flex;
       flex-direction: column;
       gap: 6px;
       padding: 10px 14px;
-      width: min(92%, 440px);
-      max-width: 92%;
-      margin-bottom: 6px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
     .progress-head {
@@ -526,6 +590,23 @@
       const PLAYBACK_TAIL_MS = 1100;
       let currentUserBubble = null;
       let currentAiBubble = null;
+      let currentAiBody = null;
+      let currentTurnSource = "gemini";
+
+      const SENDER_META = {
+        gemini: {
+          label: "Gemini Live",
+          svg: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c.4 4.8 4.2 8.6 9 9-4.8.4-8.6 4.2-9 9-.4-4.8-4.2-8.6-9-9 4.8-.4 8.6-4.2 9-9z"/></svg>',
+        },
+        antigravity: {
+          label: "Antigravity",
+          svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3L4.5 20h3.3l1.7-4h5l1.7 4h3.3L12 3z"/><path d="M9.6 13h4.8"/><circle cx="12" cy="8.5" r="1" fill="currentColor" stroke="none"/></svg>',
+        },
+        ha: {
+          label: "Home Assistant",
+          svg: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3L3 11h2.5v9h13v-9H21L12 3zm0 4.2l4.5 4V18h-2.8v-3.8h-3.4V18H7.5v-6.8l4.5-4z"/></svg>',
+        },
+      };
 
       function getToken() { return localStorage.getItem("agy_live_token") || ""; }
       function getVoice() { return localStorage.getItem("agy_live_voice") || "Aoede"; }
@@ -549,6 +630,7 @@
         if (kind === "tool") {
           currentUserBubble = null;
           currentAiBubble = null;
+          currentAiBody = null;
           const div = document.createElement("div");
           div.className = "msg tool";
           div.textContent = text;
@@ -558,7 +640,11 @@
         }
         if (kind === "user") {
           currentAiBubble = null;
+          currentAiBody = null;
           if (!currentUserBubble || replace) {
+            if (activeToolsCount <= 0) {
+              currentTurnSource = "gemini";
+            }
             currentUserBubble = document.createElement("div");
             currentUserBubble.className = "msg user";
             transcriptEl.appendChild(currentUserBubble);
@@ -567,11 +653,36 @@
         } else if (kind === "ai") {
           currentUserBubble = null;
           if (!currentAiBubble || replace) {
-            currentAiBubble = document.createElement("div");
-            currentAiBubble.className = "msg ai";
-            transcriptEl.appendChild(currentAiBubble);
+            const src = SENDER_META[currentTurnSource] ? currentTurnSource : "gemini";
+            const meta = SENDER_META[src];
+            const row = document.createElement("div");
+            row.className = `msg-row ai-row ${src}`;
+
+            const avatar = document.createElement("div");
+            avatar.className = `msg-avatar ${src}`;
+            avatar.title = meta.label;
+            avatar.innerHTML = meta.svg;
+
+            const bubble = document.createElement("div");
+            bubble.className = `msg ai ${src}`;
+
+            const senderEl = document.createElement("div");
+            senderEl.className = "msg-sender";
+            senderEl.textContent = meta.label;
+
+            const bodyEl = document.createElement("div");
+            bodyEl.className = "msg-body";
+
+            bubble.appendChild(senderEl);
+            bubble.appendChild(bodyEl);
+            row.appendChild(avatar);
+            row.appendChild(bubble);
+            transcriptEl.appendChild(row);
+
+            currentAiBubble = row;
+            currentAiBody = bodyEl;
           }
-          currentAiBubble.textContent += text;
+          currentAiBody.textContent += text;
         }
         scrollTranscript();
       }
@@ -603,6 +714,7 @@
 
       function lockTypingHeights() {
         if (!typingBubble) return;
+        const box = typingBubble.querySelector(".msg.typing") || typingBubble;
         const headEl = typingBubble.querySelector(".progress-head");
         if (headEl) {
           const h = headEl.offsetHeight;
@@ -611,10 +723,10 @@
             headEl.style.minHeight = `${typingHeadMaxH}px`;
           }
         }
-        const bh = typingBubble.offsetHeight;
+        const bh = box.offsetHeight;
         if (bh > typingBubbleMaxH) {
           typingBubbleMaxH = bh;
-          typingBubble.style.minHeight = `${typingBubbleMaxH}px`;
+          box.style.minHeight = `${typingBubbleMaxH}px`;
         }
       }
 
@@ -674,21 +786,26 @@
         });
       }
 
-      function showTypingBubble(initialText) {
+      function showTypingBubble(initialText, source) {
         hideTypingBubble();
         typingHeadMaxH = 0;
         typingBubbleMaxH = 0;
+        const src = SENDER_META[source] ? source : (currentTurnSource === "ha" ? "ha" : "antigravity");
+        const meta = SENDER_META[src];
         typingBubble = document.createElement("div");
-        typingBubble.className = "msg typing";
+        typingBubble.className = `msg-row typing-row ${src}`;
         typingBubble.innerHTML =
-          '<div class="progress-head">' +
-            '<span class="progress-spinner">⠋</span>' +
-            '<span class="progress-head-body">' +
-              '<span class="progress-counter"></span>' +
-              '<span class="progress-live-line">Working...</span>' +
-            '</span>' +
-          '</div>' +
-          '<div class="progress-steps"></div>';
+          `<div class="msg-avatar ${src}" title="${meta.label}">${meta.svg}</div>` +
+          '<div class="msg typing">' +
+            '<div class="progress-head">' +
+              '<span class="progress-spinner">⠋</span>' +
+              '<span class="progress-head-body">' +
+                '<span class="progress-counter"></span>' +
+                '<span class="progress-live-line">Working...</span>' +
+              '</span>' +
+            '</div>' +
+            '<div class="progress-steps"></div>' +
+          '</div>';
         transcriptEl.appendChild(typingBubble);
         typingSpinnerIdx = 0;
         typingSpinnerTimer = setInterval(() => {
@@ -1327,11 +1444,13 @@
             } else if (msg.type === "turn_complete") {
               if (activeToolsCount <= 0) {
                 hideTypingBubble();
+                currentTurnSource = "gemini";
               }
               aiTurnActive = false;
               clearBufferStallTimer();
               currentUserBubble = null;
               currentAiBubble = null;
+              currentAiBody = null;
               if (!isPlayingAudio) {
                 lastPlaybackEndMs = Date.now();
                 if (isConnected && !isMuted) {
@@ -1346,6 +1465,12 @@
                 ask_antigravity: "Asking Antigravity...",
               };
               const txt = labelMap[msg.name] || `Running ${msg.name}...`;
+              const toolSource = msg.name === "ask_antigravity" ? "antigravity" : "ha";
+              if (toolSource === "antigravity" || currentTurnSource !== "antigravity") {
+                currentTurnSource = toolSource;
+              }
+              currentAiBubble = null;
+              currentAiBody = null;
               playToolChime();
               setStatus(txt, "tool", "tool", "Working");
               showToolBanner(txt);
@@ -1354,7 +1479,7 @@
                 appendTranscript("tool", "⚙️ " + txt);
               }
               if (!typingBubble) {
-                showTypingBubble(txt);
+                showTypingBubble(txt, toolSource);
               } else {
                 setTypingThought(txt);
               }
@@ -1412,6 +1537,11 @@
       function cleanupCall() {
         isConnected = false;
         isMuted = false;
+        activeToolsCount = 0;
+        currentUserBubble = null;
+        currentAiBubble = null;
+        currentAiBody = null;
+        currentTurnSource = "gemini";
         hideTypingBubble();
         hideToolBanner();
         stopCamera();
