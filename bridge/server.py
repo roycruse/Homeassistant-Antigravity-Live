@@ -28,7 +28,7 @@ DEFAULT_EFFORT = os.environ.get("AGY_EFFORT", "low")
 SUBPROCESS_TIMEOUT = int(os.environ.get("AGY_TIMEOUT", "180"))
 
 VOICE_PREFIX = (
-    "[Voice session via Home Assistant Assist on Pixel 11 Pro XL. "
+    "[Voice session via Home Assistant Assist. "
     "Reply in natural, concise spoken English suitable for text-to-speech: "
     "usually 1 to 4 crisp sentences unless the user asks for deeper detail. "
     "Avoid markdown tables, raw URLs, code blocks, bullet symbols, or long file paths; "
@@ -174,6 +174,16 @@ def run_agy_turn(
         if agy_conv_id:
             cmd.extend(["--conversation", agy_conv_id])
 
+        if not (os.path.isfile(AGY_BIN) and os.access(AGY_BIN, os.X_OK)):
+            LOGGER.error("agy binary not found or not executable at %s", AGY_BIN)
+            return {
+                "status": "error",
+                "speech": f"Antigravity CLI is not installed at {AGY_BIN}. Reinstall or re-link agy in Terminal & SSH.",
+                "raw": f"agy binary not found at {AGY_BIN}",
+                "agy_conversation_id": agy_conv_id,
+                "duration_seconds": 0.0,
+            }
+
         LOGGER.info(
             "Running agy (conv=%s, effort=%s): %s",
             agy_conv_id or "NEW",
@@ -295,23 +305,48 @@ def _describe_step_update(su: dict[str, Any]) -> str | None:
             if len(first_line) > 84:
                 first_line = first_line[:81].rstrip() + "..."
             return first_line
-    # Check for tool metadata (summary, command, path, tool_name)
-    tool_name = str(su.get("tool_name") or step_type).strip()
-    summary = str(su.get("tool_summary") or su.get("summary") or "").strip()
+    # Check for tool metadata (nested in tool_info.parameters or top-level)
+    tool_info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+    params = tool_info.get("parameters") if isinstance(tool_info.get("parameters"), dict) else {}
+    tool_name = str(su.get("tool_name") or tool_info.get("name") or step_type).strip()
+    summary = str(
+        params.get("toolSummary")
+        or su.get("tool_summary")
+        or su.get("summary")
+        or ""
+    ).strip()
     if summary:
         return summary[:84]
-    path = str(su.get("path") or su.get("file_path") or "").strip()
+    path = str(
+        params.get("Path")
+        or params.get("AbsolutePath")
+        or params.get("TargetFile")
+        or params.get("DirectoryPath")
+        or su.get("path")
+        or su.get("file_path")
+        or ""
+    ).strip()
     if path:
         base = os.path.basename(path) or path
         if "read" in tool_name or "view" in tool_name:
             return f"Reading {base}..."
         if "edit" in tool_name or "replace" in tool_name or "write" in tool_name:
             return f"Updating {base}..."
+        if "list" in tool_name:
+            return f"Listing {base}..."
         return f"{tool_name}: {base}"
-    cmd = str(su.get("command") or su.get("command_line") or "").strip()
+    cmd = str(
+        params.get("CommandLine")
+        or su.get("command")
+        or su.get("command_line")
+        or ""
+    ).strip()
     if cmd:
         short_cmd = cmd.splitlines()[0][:64]
         return f"Running: {short_cmd}"
+    query = str(params.get("Query") or params.get("Pattern") or "").strip()
+    if query:
+        return f"Searching: {query[:64]}"
     pretty = tool_name.replace("_", " ").strip().capitalize()
     return f"{pretty}..." if pretty else None
 
@@ -374,6 +409,16 @@ def run_agy_turn_stream(
         if agy_conv_id:
             cmd.extend(["--conversation", agy_conv_id])
 
+        if not (os.path.isfile(AGY_BIN) and os.access(AGY_BIN, os.X_OK)):
+            LOGGER.error("agy binary not found or not executable at %s", AGY_BIN)
+            return {
+                "status": "error",
+                "speech": f"Antigravity CLI is not installed at {AGY_BIN}. Reinstall or re-link agy in Terminal & SSH.",
+                "raw": f"agy binary not found at {AGY_BIN}",
+                "agy_conversation_id": agy_conv_id,
+                "duration_seconds": 0.0,
+            }
+
         LOGGER.info(
             "Streaming agy (conv=%s, effort=%s): %s",
             agy_conv_id or "NEW",
@@ -390,6 +435,26 @@ def run_agy_turn_stream(
             bufsize=1,
             env={**os.environ, "HOME": "/root"},
         )
+
+        stderr_chunks: list[str] = []
+
+        def _drain_stderr() -> None:
+            if proc.stderr is None:
+                return
+            try:
+                while True:
+                    chunk = proc.stderr.read(4096)
+                    if not chunk:
+                        break
+                    stderr_chunks.append(chunk)
+                    # Cap buffered stderr chunks to avoid unbounded growth
+                    if len(stderr_chunks) > 8:
+                        del stderr_chunks[:-4]
+            except Exception:
+                pass
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
 
         parsed_result: dict[str, Any] | None = None
         last_emitted_text = ""
@@ -421,7 +486,9 @@ def run_agy_turn_stream(
                 elif ev_type == "result":
                     parsed_result = ev.get("result") or ev
             proc.wait(timeout=10)
+            stderr_thread.join(timeout=2)
         except subprocess.TimeoutExpired:
+            stderr_thread.join(timeout=1)
             LOGGER.error("agy stream timed out after %ss", SUBPROCESS_TIMEOUT)
             return {
                 "status": "error",
@@ -432,9 +499,19 @@ def run_agy_turn_stream(
             }
 
         elapsed = round(time.monotonic() - t0, 2)
+        stderr_text = "".join(stderr_chunks).strip()
         if not parsed_result or parsed_result.get("status") != "SUCCESS":
-            err_msg = (parsed_result or {}).get("error") or "Unexpected stream response"
-            LOGGER.error("agy stream error (elapsed=%ss): %s", elapsed, err_msg)
+            err_msg = (
+                (parsed_result or {}).get("error")
+                or stderr_text[-300:]
+                or f"Unexpected stream response (exit code {proc.returncode})"
+            )
+            LOGGER.error(
+                "agy stream error (rc=%s, elapsed=%ss): %s",
+                proc.returncode,
+                elapsed,
+                err_msg,
+            )
             if agy_conv_id and "conversation" in str(err_msg).lower():
                 state["active_conversation_id"] = None
                 save_session_state(state)
@@ -498,7 +575,7 @@ class AgyBridgeHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "status": "ok",
-                    "agy_exists": os.path.isfile(AGY_BIN),
+                    "agy_exists": os.path.isfile(AGY_BIN) and os.access(AGY_BIN, os.X_OK),
                     "effort": DEFAULT_EFFORT,
                 },
             )
@@ -537,13 +614,23 @@ class AgyBridgeHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
 
-            result = run_agy_turn_stream(
-                user_text=text,
-                ha_conversation_id=data.get("ha_conversation_id"),
-                voice_mode=bool(data.get("voice_mode", True)),
-                force_reset=bool(data.get("reset", False)),
-                emit=emit,
-            )
+            try:
+                result = run_agy_turn_stream(
+                    user_text=text,
+                    ha_conversation_id=data.get("ha_conversation_id"),
+                    voice_mode=bool(data.get("voice_mode", True)),
+                    force_reset=bool(data.get("reset", False)),
+                    emit=emit,
+                )
+            except Exception as err:
+                LOGGER.exception("Unhandled error in /chat_stream: %s", err)
+                result = {
+                    "status": "error",
+                    "speech": f"Antigravity bridge hit an internal error: {str(err)[:160]}",
+                    "raw": str(err),
+                    "agy_conversation_id": None,
+                    "duration_seconds": 0.0,
+                }
             emit({"type": "result", **result})
             return
 

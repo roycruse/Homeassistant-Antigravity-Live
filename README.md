@@ -20,7 +20,7 @@ Ask quick smart-home questions (*"Who's home?"*, *"Turn on the living room light
   - `get_ha_states` — Instant live Home Assistant entity lookup (with smart presence fallback).
   - `get_recent_activity` — Fast read-only SQLite recorder queries with exact state-transition timestamps (ignores HA-restart duplicates).
   - `call_ha_service` — Direct device & service control with verbal confirmation for critical actions.
-  - `ask_antigravity` — Full local engineering agent via `agy` CLI with 30-minute rolling conversation continuity.
+  - `ask_antigravity` — Full local engineering agent via `agy` CLI with 30-minute rolling conversation continuity and real-time live thought/tool streaming (`POST /chat_stream`).
 - **⚡ Direct Mode:** Toggle **Direct ON** to turn the app into a silent, zero-filler voice relay straight to Antigravity on your server.
 - **📷 Live Camera Streaming & 📎 File / Screenshot Uploads:** Stream your phone camera at 1 fps (with automatic 3-second snapshots saved to `/config/www/agy_uploads/latest.jpg`) or attach screenshots, photos, YAML files, and logs so both Gemini Live and Antigravity can inspect them.
 - **Echo-Free Mobile PWA:** Installable home-screen Progressive Web App (`/agy-live`) featuring a strict half-duplex **Speakerphone / Car** echo gate (tap orb to interrupt), **Headphones** voice barge-in mode, animated orb tool-processing spinner with elapsed timer, Screen Wake Lock, and Media Session controls.
@@ -41,8 +41,8 @@ flowchart LR
 
     Phone <-->|"WSS (Bearer Token)"| HA
     HA <-->|"WSS (Server-side API Key)"| Gemini
-    HA <-->|"Internal Docker HTTP<br/>(http://core-ssh:8765)"| Bridge
-    Bridge <-->|"agy -p --output-format json"| AGY
+    HA <-->|"Internal Docker HTTP<br/>(/chat_stream & /chat)"| Bridge
+    Bridge <-->|"agy -p --output-format stream-json"| AGY
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a deep dive into the audio pipeline, echo protection, tool routing, and security model.
@@ -77,18 +77,40 @@ Starting from a **fresh Home Assistant OS** machine, you will need:
 
 ---
 
-### Step 2: Install Google Antigravity CLI (`agy`) & Sign In
+### Step 2: Install the Persistent AGY Bridge & Antigravity CLI (`agy`)
 
-Open the **Terminal** sidebar panel in Home Assistant and run the official Google Antigravity CLI installer:
+> **Important (Why we run the bridge installer BEFORE signing in):** In Home Assistant's **Terminal & SSH** add-on, `/root` lives on ephemeral container storage and is wiped on every add-on restart or update, while `/data` is persistent and backed up. Running `bridge/install.sh` first automatically symlinks `/root/.local -> /data/.local`, `/root/.gemini -> /data/.gemini`, and `/root/.config/antigravity -> /data/.config/antigravity` so the `agy` binary and your Google OAuth sign-in survive restarts and rebuilds automatically.
+
+Open the **Terminal** sidebar panel in Home Assistant and run the one-shot installer:
 
 ```bash
-curl -fsSL https://antigravity.google/cli/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/roycruse/Homeassistant-Antigravity-Live/main/bridge/install.sh | sh
 ```
 
-Add `~/.local/bin` to your current shell `PATH` and verify the install:
+What this installer does automatically:
+- Verifies `python3`, `curl`, and `bash` are installed.
+- Creates persistent directories in `/data` and symlinks `/root/.local -> /data/.local`, `/root/.gemini -> /data/.gemini`, and `/root/.config/antigravity -> /data/.config/antigravity` (migrating any existing files safely).
+- Installs Google Antigravity CLI (`agy`) directly into persistent `/data/.local/bin/agy`.
+- Installs `server.py` and `start.sh` into persistent `/data/agy_bridge/`.
+- Generates a cryptographically random 64-character bearer token at `/data/agy_bridge/token` (`chmod 600`).
+- Wires `/data/.bash_profile` so `PATH`, persistent symlinks, `AGENTS.md`, and the bridge auto-start on future container restarts.
+- Starts the dual-stack bridge on `[::]:8765` (internal Home Assistant Docker network only — **not** exposed to your LAN or internet) and verifies `/health` (`"agy_exists": true`).
+
+**Save the Bridge URL and Bearer Token** printed at the end of the installer output. You can print your token again anytime with:
 
 ```bash
-export PATH="/root/.local/bin:$PATH"
+cat /data/agy_bridge/token
+```
+
+---
+
+### Step 3: Sign In to Google Antigravity CLI (`agy`) & Verify
+
+Still inside the Home Assistant **Terminal**, load the updated `PATH` and confirm the persistent symlinks and `agy` binary are in place:
+
+```bash
+source /data/.bash_profile
+ls -ld /root/.local /root/.gemini /root/.config/antigravity
 agy --version
 ```
 
@@ -98,35 +120,20 @@ Now sign in to your Google Antigravity account interactively:
 agy
 ```
 
-Follow the on-screen sign-in instructions (open the login URL in your browser and complete authentication). Once `agy` reaches its prompt and is ready, press **`Ctrl+D` twice** (or type `/exit`) to return to the shell.
+Follow the on-screen sign-in instructions (open the login URL in your browser and complete authentication). Because `/root/.gemini` and `/root/.config/antigravity` are symlinked into `/data`, your login persists across add-on restarts. Once `agy` reaches its prompt and is ready, press **`Ctrl+D` twice** (or type `/exit`) to return to the shell.
 
-> **Tip:** Run a quick headless test to confirm `agy` works non-interactively:
-> ```bash
-> agy -p "Reply with just the word OK" --output-format json --effort low
-> ```
-
----
-
-### Step 3: Install & Start the Local AGY Bridge
-
-Still inside the Home Assistant **Terminal**, run the one-shot bridge installer:
+Verify headless execution and live bridge streaming end-to-end:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/roycruse/Homeassistant-Antigravity-Live/main/bridge/install.sh | sh
+agy -p "Reply with just the word OK" --output-format json --effort low
 ```
-
-What this installer does automatically:
-- Verifies `python3`, `curl`, `bash`, and `agy` are installed.
-- Installs `server.py` and `start.sh` into persistent `/data/agy_bridge/`.
-- Generates a cryptographically random 64-character bearer token at `/data/agy_bridge/token` (`chmod 600`).
-- Adds auto-start and `PATH` lines to `/data/.bash_profile`.
-- Starts the dual-stack bridge on `[::]:8765` (internal Home Assistant Docker network only — **not** exposed to your LAN or internet) and verifies `/health`.
-
-**Save the Bridge URL and Bearer Token** printed at the end of the installer output. You can print your token again anytime with:
 
 ```bash
-cat /data/agy_bridge/token
+TOKEN="$(cat /data/agy_bridge/token)"
+curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/health
 ```
+
+You should see `{"status": "ok", "agy_exists": true, "effort": "low"}`.
 
 ---
 
@@ -161,7 +168,7 @@ ha core restart
 3. Search for **Home Assistant Antigravity Live** (or **Antigravity**) and click it.
 4. Fill in the setup form:
    - **Bridge URL:** `http://core-ssh:8765` *(or `http://a0d7b954-ssh:8765` for Advanced SSH & Web Terminal)*
-   - **Bearer Token:** Paste the 64-character token from Step 3 (`/data/agy_bridge/token`).
+   - **Bearer Token:** Paste the 64-character token from Step 2 (`/data/agy_bridge/token`).
    - **Gemini API Key:** Paste your Gemini API key — **or leave blank** if you already have Home Assistant's official *Google Generative AI* integration configured (AGY Live automatically reuses its key!).
    - **Optimize Assist replies for spoken TTS:** Leave checked.
 5. Click **Submit**. Home Assistant validates live connectivity to your bridge automatically.
@@ -170,15 +177,16 @@ ha core restart
 
 ### Step 6: Open & Install the Mobile PWA
 
-1. On your phone (Chrome on Android or Safari on iOS), open:
+1. **Easiest method (QR Code):** Open the **Antigravity Live** panel in your Home Assistant sidebar, enter an optional device name, click **Generate Pairing QR Code**, and scan it with your phone (each paired device gets its own revocable token).
+2. **Manual method:** On your phone (Chrome on Android or Safari on iOS), open:
    ```text
    https://<your-ha-domain>/agy-live
    ```
    *(Quick setup shortcut: you can open `https://<your-ha-domain>/agy-live#token=<YOUR_TOKEN>` once — the app saves the token to local storage and immediately scrubs it from the address bar!)*
-2. Otherwise, tap **⚙️ Settings**, paste your **Bearer Token**, pick your preferred **Voice**, **Language / Accent**, **Live Model**, and **Echo Protection** mode, and tap **Save**.
-3. **Install to Home Screen** (in Chrome: **⋮ → Add to Home screen / Install app**; in Safari: **Share → Add to Home Screen**).
-4. Grant **Microphone** (and **Camera** if you want live vision) permissions when prompted.
-5. *(Android tip)* To prevent Android from throttling audio when switching apps, set your browser's battery usage to **Unrestricted** in Android App Info.
+3. In **⚙️ Settings**, pick your preferred **Voice**, **Language / Accent**, **Live Model**, and **Echo Protection** mode, and tap **Save**.
+4. **Install to Home Screen** (in Chrome: **⋮ → Add to Home screen / Install app**; in Safari: **Share → Add to Home Screen**).
+5. Grant **Microphone** (and **Camera** if you want live vision) permissions when prompted.
+6. *(Android tip)* To prevent Android from throttling audio when switching apps, set your browser's battery usage to **Unrestricted** in Android App Info.
 
 ---
 

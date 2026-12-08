@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import time
@@ -163,9 +164,8 @@ TOOL_DECLARATIONS = [
             "DEFAULT TOOL for all Home Assistant engineering, troubleshooting, feature/improvement "
             "discussions, config/YAML/automation inspection, add-on/HA logs, visual inspection of "
             "saved camera/uploaded images (/config/www/agy_uploads/latest.jpg), code or config edits, "
-            "and persisting preferences to AGENTS.md. ALWAYS call this immediately rather than "
-            "guessing or improvising answers. Say a brief acknowledgement ('Checking with "
-            "Antigravity now') and invoke this right away."
+            "and persisting preferences to AGENTS.md. ALWAYS call this silently and immediately "
+            "with zero spoken filler beforehand rather than guessing or improvising answers."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -275,7 +275,11 @@ def _build_system_instruction(hass: HomeAssistant, lang: str = DEFAULT_LANGUAGE)
         "standing preference or correction, NEVER just say 'I'll remember that' — IMMEDIATELY call "
         "ask_antigravity to save that preference into AGENTS.md (and update tools/config if needed).\n"
         "- Always confirm verbally before destructive actions (deleting files, rebooting host, "
-        "restarting Core, unlocking doors, or stopping critical add-ons).\n\n"
+        "restarting Core, unlocking doors, or stopping critical add-ons).\n"
+        "- ERROR HONESTY (MANDATORY): If any tool (especially ask_antigravity) returns an 'error' "
+        "or fails to respond, NEVER pretend it succeeded, NEVER claim Antigravity is working on it, "
+        "and NEVER invent a result. Tell the user plainly that the tool failed and read back the "
+        "concise error reason.\n\n"
         f"{summary_block}"
     )
 
@@ -540,6 +544,12 @@ async def _execute_tool(
                         body = await fb_resp.text()
                         return {"error": f"AGY bridge HTTP {fb_resp.status}: {body[:200]}"}
                     data = await fb_resp.json()
+                    if data.get("status") != "ok":
+                        return {
+                            "error": data.get("speech")
+                            or data.get("raw")
+                            or "Antigravity bridge returned an error."
+                        }
                     return {
                         "status": data.get("status"),
                         "response": data.get("speech") or data.get("raw") or "Done.",
@@ -561,11 +571,23 @@ async def _execute_tool(
                     await on_thought(str(ev["text"]))
                 elif ev.get("type") == "result":
                     final_data = ev
-            data = final_data or {}
+            if not final_data:
+                return {
+                    "error": (
+                        "Antigravity bridge closed the stream without returning a result. "
+                        "Check /data/agy_bridge/bridge.log."
+                    )
+                }
+            if final_data.get("status") != "ok":
+                return {
+                    "error": final_data.get("speech")
+                    or final_data.get("raw")
+                    or "Antigravity bridge returned an error."
+                }
             return {
-                "status": data.get("status"),
-                "response": data.get("speech") or data.get("raw") or "Done.",
-                "duration_seconds": data.get("duration_seconds"),
+                "status": final_data.get("status"),
+                "response": final_data.get("speech") or final_data.get("raw") or "Done.",
+                "duration_seconds": final_data.get("duration_seconds"),
             }
 
     return {"error": f"Unknown tool: {name}"}
@@ -756,7 +778,8 @@ class AgyLiveWebSocketView(HomeAssistantView):
                         "STRICT RULE: NEVER answer any question or request yourself, and NEVER speak any filler phrase "
                         "(such as 'one sec', 'checking with Antigravity', or 'let me check') before calling the tool. "
                         "Silently and immediately call ask_antigravity with the user's exact request, "
-                        "then speak Antigravity's response back clearly and naturally."
+                        "then speak Antigravity's response back clearly and naturally. "
+                        "If ask_antigravity returns an error, report the error plainly and never pretend it succeeded."
                     )
                     active_tools = [t for t in TOOL_DECLARATIONS if t["name"] == "ask_antigravity"]
                 else:
@@ -863,7 +886,12 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                         expected_token,
                                         on_thought=_emit_thought,
                                     )
-                                    recent_calls[dedup_key] = (time.monotonic(), res)
+                                    if isinstance(res, dict) and res.get("error"):
+                                        await log_live(
+                                            f"TOOL_ERROR {fn_name}: {str(res['error'])[:250]}"
+                                        )
+                                    else:
+                                        recent_calls[dedup_key] = (time.monotonic(), res)
                                     if not fut.done():
                                         fut.set_result(res)
                                 except asyncio.CancelledError:
@@ -1410,7 +1438,14 @@ class AgyLiveStatusView(HomeAssistantView):
                 ) as resp:
                     if resp.status == 200:
                         data = await resp.json()
-                        bridge_reachable = data.get("status") == "ok"
+                        if data.get("status") == "ok" and data.get("agy_exists", True):
+                            bridge_reachable = True
+                        elif data.get("status") == "ok" and not data.get("agy_exists", True):
+                            bridge_reachable = False
+                            bridge_error = "Bridge running, but agy CLI not found at /root/.local/bin/agy"
+                        else:
+                            bridge_reachable = False
+                            bridge_error = str(data.get("error") or "Bridge unhealthy")
                     else:
                         bridge_error = f"HTTP {resp.status}"
             except Exception as err:  # noqa: BLE001

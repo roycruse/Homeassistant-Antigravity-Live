@@ -433,7 +433,7 @@ class AgyLivePanel extends HTMLElement {
         <div class="card">
           <h1 style="font-size:20px;">Pair a Phone or Browser</h1>
           <p>Generate a single-use link and QR code. Each paired device receives its own unique revocable token so you can kick off any device at any time.</p>
-          <input id="deviceLabelInput" class="field" type="text" placeholder="Optional device name (e.g. Helen's Phone, Living Room Tablet)" maxlength="60" autocomplete="off" />
+          <input id="deviceLabelInput" class="field" type="text" placeholder="Optional device name (e.g. My Phone, Living Room Tablet)" maxlength="60" autocomplete="off" />
           <div class="btn-row">
             <button id="genBtn" class="primary">Generate One-Time Pairing QR Code</button>
             <button id="openLocalBtn" class="secondary">Open Antigravity Live on This Device</button>

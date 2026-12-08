@@ -5,6 +5,17 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.2] - 2026-12-08
+
+### Fixed
+- **Survive `core-ssh` Restarts Without Losing `agy` or OAuth Login:** Updated `bridge/install.sh` and `bridge/start.sh` to persist `/root/.local -> /data/.local`, `/root/.gemini -> /data/.gemini`, and `/root/.config/antigravity -> /data/.config/antigravity` onto `/data`, and to verify `/proc/<pid>/cmdline` before skipping bridge startup on a stale `bridge.pid`.
+- **Reliable `/chat_stream` Error Handling & Live Thought Parsing (`bridge/server.py`):** Added executable binary checks before spawning `agy`, wrapped `/chat_stream` in `try/except` so errors always emit a structured NDJSON `result` instead of an empty 200 body, drained subprocess `stderr` in a background thread to prevent pipe deadlocks and include `stderr` in error diagnostics, and parsed `agy`'s nested `tool_info.parameters` (`toolSummary`, `Path`, `CommandLine`, `Query`) in `_describe_step_update`.
+- **Eliminate Silent `"Done."` Fallback & Error Hallucinations (`live.py`):** Added missing `import re`, returned explicit error payloads when `/chat_stream` closes empty or reports `status != "ok"`, added a mandatory Error Honesty rule to both standard and Direct Mode prompts, removed the contradictory filler-speech instruction from `ask_antigravity`'s tool declaration, stopped caching failed tool calls in the 5-second dedup cache, logged `TOOL_ERROR` entries to `agy_live.log`, and updated `/api/agy_live/status` to flag `"agy_exists": false` as unhealthy.
+- **Sanitized Public Bridge Prompt:** Removed a personal device model reference from `VOICE_PREFIX` in `bridge/server.py`.
+
+### Documentation
+- Reordered and updated `README.md` (Steps 2 & 3), `docs/TROUBLESHOOTING.md`, and `docs/ARCHITECTURE.md` so fresh installations run `bridge/install.sh` before signing in to `agy`, accurately documenting `/data` persistence, `/chat_stream` live thought streaming, QR-code device pairing, and `agy_exists` health checks.
+
 ## [1.4.1] - 2026-12-07
 
 ### Fixed

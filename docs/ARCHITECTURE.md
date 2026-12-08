@@ -16,7 +16,8 @@ Home Assistant Antigravity Live combines both:
    - Delegates any technical, diagnostic, configuration, file-editing, or persistent-memory request to `ask_antigravity`.
 2. **Deep Engineering Back-End (`bridge/server.py` + `agy` CLI):**
    - Runs inside Home Assistant's **Terminal & SSH** add-on container on port `8765` (internal Docker network only).
-   - Wraps `agy -p ... --output-format json --dangerously-skip-permissions` with a mutex lock, rolling 30-minute conversation continuity (`--conversation <id>`), markdown-to-speech cleaning, and automatic effort escalation (`low` → `high` for deep dives).
+   - Exposes `POST /chat_stream` (NDJSON live thought/tool-step streaming wrapping `agy -p ... --output-format stream-json --dangerously-skip-permissions`) alongside `POST /chat` (single-response JSON fallback used by HA Assist) and `GET /health` (reporting both bridge readiness and `agy_exists`).
+   - Serializes requests with a mutex lock, maintains rolling 30-minute conversation continuity (`--conversation <id>`), drains subprocess `stderr` safely to prevent pipe deadlocks, cleans markdown for TTS speech, and escalates effort (`low` → `high`) automatically on deep-dive requests.
 3. **⚡ Direct Mode (`?direct=1`):**
    - Reconnects the WebSocket with only the `ask_antigravity` tool enabled and a strict silent-relay system instruction.
    - Suppresses spoken fillers so Gemini Live acts purely as a speech-to-text / text-to-speech voice interface for `agy`.
@@ -51,18 +52,25 @@ Running live duplex voice in a mobile web browser on speakerphone is notoriously
 | `get_ha_states` | In-process `hass.states` | Supports keyword + domain filters; automatically surfaces `person.*` plus custom presence sensors (`device_class: presence`, `phone_home`, `people_home`) on presence/home queries. |
 | `get_recent_activity` | Executor thread → SQLite `mode=ro` | Queries `home-assistant_v2.db` directly with `AND`-joined SQL token predicates (`entity_id` or `state`), then deduplicates consecutive identical states **chronologically (oldest → newest)** so repeated states after HA restarts keep the original transition timestamp. |
 | `call_ha_service` | `hass.services.async_call` | Supports arbitrary HA domains, services, `entity_id`, and JSON `service_data_json`. |
-| `ask_antigravity` | `aiohttp` POST to bridge `/chat` | Calls local `bridge/server.py` with bearer auth and streams back speech-cleaned results. |
+| `ask_antigravity` | `aiohttp` POST to bridge `/chat_stream` (fallback `/chat`) | Calls local `bridge/server.py` with bearer auth, forwards live NDJSON `thought` events to the PWA reply bubble as `tool_thought` WebSocket messages, surfaces structured errors honestly without silent fallbacks, and returns speech-cleaned results. |
 
 ---
 
 ## 5. Logs & Persistence
 
+Because Home Assistant's **Terminal & SSH** add-on wipes ephemeral `/root` on container restarts and updates, all Antigravity binaries, OAuth credentials, config, and bridge scripts are stored on persistent `/data` and auto-symlinked back into `/root` by `/data/agy_bridge/start.sh` and `/data/.bash_profile`:
+
 | Path | Location | Purpose |
 | --- | --- | --- |
-| `/data/agy_bridge/server.py` | Terminal & SSH add-on | Persistent bridge server code |
+| `/data/.local` (`← /root/.local`) | Terminal & SSH add-on | Persistent `agy` CLI binary (`/data/.local/bin/agy`) |
+| `/data/.gemini` (`← /root/.gemini`) | Terminal & SSH add-on | Persistent `agy` OAuth credentials, sessions & CLI state |
+| `/data/.config/antigravity` (`← /root/.config/antigravity`) | Terminal & SSH add-on | Persistent `agy` credential scope config |
+| `/data/.bash_profile` | Terminal & SSH add-on | Sets `PATH` and invokes `/data/agy_bridge/start.sh` on login |
+| `/data/agy_bridge/start.sh` | Terminal & SSH add-on | Auto-restores `/root` symlinks, validates bridge PID via `/proc`, and launches `server.py` |
+| `/data/agy_bridge/server.py` | Terminal & SSH add-on | Persistent dual-stack bridge server (`/health`, `/chat_stream`, `/chat`) |
 | `/data/agy_bridge/token` | Terminal & SSH add-on | `chmod 600` bearer token |
 | `/data/agy_bridge/sessions.json` | Terminal & SSH add-on | Rolling 30-min `agy` conversation state |
-| `/data/agy_bridge/bridge.log` | Terminal & SSH add-on | Bridge HTTP & `agy` execution logs |
-| `/config/agy_live.log` | Home Assistant `/config` | Live session transcripts and tool calls |
-| `/config/AGENTS.md` | Home Assistant `/config` | Shared persistent home memory for `agy` & AGY Live |
+| `/data/agy_bridge/bridge.log` | Terminal & SSH add-on | Bridge HTTP, stream, and `agy` execution/error logs |
+| `/config/agy_live.log` | Home Assistant `/config` | Live session transcripts, tool calls, and `TOOL_ERROR` logs |
+| `/config/AGENTS.md` (`← /root/AGENTS.md`) | Home Assistant `/config` | Shared persistent home memory for `agy` & AGY Live |
 | `/config/www/agy_uploads/latest.jpg` | Home Assistant `/config` | Latest uploaded image or live camera frame |

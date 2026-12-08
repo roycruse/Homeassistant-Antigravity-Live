@@ -22,7 +22,25 @@ else
     echo "[1/5] python3, curl, and bash already present."
 fi
 
-# 2. Install Google Antigravity CLI (agy) if not already installed
+# 2. Persist /root/.local, /root/.gemini, and /root/.config/antigravity into /data so agy and auth survive SSH add-on restarts
+mkdir -p /data/.local/bin /data/.gemini /data/.config/antigravity /root/.config
+if [ ! -L /root/.local ]; then
+    [ -d /root/.local ] && cp -a /root/.local/. /data/.local/ 2>/dev/null || true
+    rm -rf /root/.local
+    ln -s /data/.local /root/.local
+fi
+if [ ! -L /root/.gemini ]; then
+    [ -d /root/.gemini ] && cp -a /root/.gemini/. /data/.gemini/ 2>/dev/null || true
+    rm -rf /root/.gemini
+    ln -s /data/.gemini /root/.gemini
+fi
+if [ ! -L /root/.config/antigravity ]; then
+    [ -d /root/.config/antigravity ] && cp -a /root/.config/antigravity/. /data/.config/antigravity/ 2>/dev/null || true
+    rm -rf /root/.config/antigravity
+    ln -s /data/.config/antigravity /root/.config/antigravity
+fi
+
+# Install Google Antigravity CLI (agy) if not already installed
 if [ ! -x "/root/.local/bin/agy" ] && ! command -v agy >/dev/null 2>&1; then
     echo "[2/5] Installing Google Antigravity CLI (agy)..."
     curl -fsSL https://antigravity.google/cli/install.sh | bash
@@ -54,17 +72,14 @@ else
     echo "    Keeping existing bearer token at ${BRIDGE_DIR}/token"
 fi
 
-# 4. Wire up /data/.bash_profile so PATH, AGENTS.md symlink, and bridge auto-start persist
+# 4. Wire up /data/.bash_profile so PATH, persistent symlinks, AGENTS.md, and bridge auto-start survive restarts
 echo "[4/5] Configuring ${PROFILE_FILE}..."
 touch "${PROFILE_FILE}"
 if ! grep -q '/root/.local/bin' "${PROFILE_FILE}"; then
     printf '\nexport PATH="/root/.local/bin:$PATH"\n' >> "${PROFILE_FILE}"
 fi
-if ! grep -q '/root/AGENTS.md' "${PROFILE_FILE}"; then
-    printf '\n# Keep project memory symlinked across SSH add-on rebuilds\n[ -f /homeassistant/AGENTS.md ] && [ ! -L /root/AGENTS.md ] && ln -sf /homeassistant/AGENTS.md /root/AGENTS.md\n' >> "${PROFILE_FILE}"
-fi
 if ! grep -q '/data/agy_bridge/start.sh' "${PROFILE_FILE}"; then
-    printf '\n# Auto-start Home Assistant Antigravity Live bridge\n[ -x /data/agy_bridge/start.sh ] && /data/agy_bridge/start.sh\n' >> "${PROFILE_FILE}"
+    printf '\n# Auto-restore persistent symlinks and start Home Assistant Antigravity Live bridge\n[ -x /data/agy_bridge/start.sh ] && /data/agy_bridge/start.sh\n' >> "${PROFILE_FILE}"
 fi
 
 # 5. Restart bridge and verify health
