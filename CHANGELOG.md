@@ -5,6 +5,18 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.6.1] - 2026-12-08
+
+### Changed
+- **Reverted to Single Unified Gemini Live Voice (`live.py`, `www/index.html`):** Removed the separate Gemini TTS REST API path introduced in `v1.6.0` (which hit strict `HTTP 429` rate/quota limits, intermittent UK→US accent drift, and audio overlap). All spoken replies now stay natively inside the single low-latency Gemini Live WebSocket session with zero extra API calls, while silent typed/muted Antigravity replies continue to bypass audio cleanly.
+
+### Added
+- **Graceful No-Microphone & No-Speaker Fallback (`www/index.html`):**
+  - On desktop PCs or devices without a microphone (or with mic access blocked), AGY Live now connects cleanly into text-chat mode instead of failing with a mic error, starting automatically in mic-muted (`No Mic`) mode. Clicking **No Mic** re-probes once in case a headset was plugged in and shows a dark-glass warning popup if still unavailable.
+  - Detects missing audio playback hardware (on Chromium/Edge or if `AudioContext` init fails), starts automatically in playback-muted mode without overwriting saved speaker preferences, re-probes if unmuted, and shows a warning popup if no audio output device is found.
+- **Voice Gender Labels (`www/index.html`):** Added `(F)` / `(M)` gender tags next to all 30 Gemini voices in Settings.
+- **Automatic Bluetooth / Audio Route Switching (`www/index.html`):** Added a `devicechange` listener (`rebindAudioRoute`) so connecting or disconnecting car Bluetooth / external headsets mid-call automatically re-acquires both microphone input and playback output without dropping the live session.
+
 ## [1.6.0] - 2026-12-08
 
 ### Added

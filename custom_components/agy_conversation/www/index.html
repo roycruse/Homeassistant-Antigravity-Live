@@ -453,6 +453,47 @@
     }
     .orb-label { white-space: nowrap; text-align: center; line-height: 1.2; }
     @keyframes spin { to { transform: rotate(360deg); } }
+
+    .notice-popup {
+      position: fixed;
+      top: calc(env(safe-area-inset-top) + 64px);
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      width: min(92vw, 420px);
+      background: rgba(19, 27, 51, 0.96);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #fef3c7;
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 40;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .notice-popup.open {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+    .notice-icon { font-size: 18px; flex-shrink: 0; }
+    .notice-text { flex: 1; font-size: 13.5px; line-height: 1.35; color: #f8fafc; }
+    .notice-close {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f8fafc;
+      border-radius: 10px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body>
@@ -497,12 +538,18 @@
         <button id="sendBtn">Send</button>
       </div>
       <div class="btn-row">
-        <button class="call-btn start" id="callBtn">🎙️ Start Live Call</button>
+        <button class="call-btn start" id="callBtn">🎙️ Go Live</button>
         <button class="call-btn direct" id="directBtn" title="Direct Antigravity Mode">⚡ Direct</button>
         <button class="call-btn cam" id="camBtn" disabled title="Stream live camera">📷</button>
         <button class="call-btn mute" id="muteBtn" disabled title="Mute microphone" aria-label="Mute microphone"></button>
       </div>
     </div>
+  </div>
+
+  <div class="notice-popup" id="noticePopup" role="alert" aria-live="assertive">
+    <span class="notice-icon">⚠️</span>
+    <span class="notice-text" id="noticeText"></span>
+    <button class="notice-close" id="noticeClose" type="button">OK</button>
   </div>
 
   <div class="modal-bg" id="settingsModal">
@@ -513,12 +560,8 @@
         <input id="tokenInput" name="agy_bridge_token" type="password" placeholder="Paste AGY bridge token" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" />
       </div>
       <div class="field">
-        <label>Gemini Live Voice</label>
+        <label>Voice</label>
         <select id="voiceSelect"></select>
-      </div>
-      <div class="field">
-        <label>Antigravity Voice</label>
-        <select id="agyVoiceSelect"></select>
       </div>
       <div class="field">
         <label>Speaker Output</label>
@@ -603,7 +646,6 @@
       const settingsModal = $("settingsModal");
       const tokenInput = $("tokenInput");
       const voiceSelect = $("voiceSelect");
-      const agyVoiceSelect = $("agyVoiceSelect");
       const speakerModeSelect = $("speakerModeSelect");
       const langSelect = $("langSelect");
       const modelSelect = $("modelSelect");
@@ -611,48 +653,47 @@
       const autoStartSelect = $("autoStartSelect");
 
       const VOICE_OPTIONS = [
-        ["Aoede", "Aoede (Breezy, warm)"],
-        ["Zephyr", "Zephyr (Bright, friendly)"],
-        ["Kore", "Kore (Firm, crisp)"],
-        ["Leda", "Leda (Youthful, clear)"],
-        ["Callirrhoe", "Callirrhoe (Easy-going)"],
-        ["Autonoe", "Autonoe (Bright)"],
-        ["Despina", "Despina (Smooth)"],
-        ["Erinome", "Erinome (Clear)"],
-        ["Laomedeia", "Laomedeia (Upbeat)"],
-        ["Achernar", "Achernar (Soft)"],
-        ["Gacrux", "Gacrux (Mature)"],
-        ["Pulcherrima", "Pulcherrima (Forward)"],
-        ["Vindemiatrix", "Vindemiatrix (Gentle)"],
-        ["Sulafat", "Sulafat (Warm)"],
-        ["Puck", "Puck (Upbeat, lively)"],
-        ["Charon", "Charon (Informative, calm)"],
-        ["Fenrir", "Fenrir (Excitable, resonant)"],
-        ["Orus", "Orus (Firm)"],
-        ["Enceladus", "Enceladus (Breathy)"],
-        ["Iapetus", "Iapetus (Clear)"],
-        ["Umbriel", "Umbriel (Easy-going)"],
-        ["Algieba", "Algieba (Smooth)"],
-        ["Algenib", "Algenib (Gravelly)"],
-        ["Rasalgethi", "Rasalgethi (Informative)"],
-        ["Alnilam", "Alnilam (Firm)"],
-        ["Schedar", "Schedar (Even)"],
-        ["Achird", "Achird (Friendly)"],
-        ["Zubenelgenubi", "Zubenelgenubi (Casual)"],
-        ["Sadachbia", "Sadachbia (Lively)"],
-        ["Sadaltager", "Sadaltager (Knowledgeable)"],
+        ["Aoede", "Aoede (F) — Breezy, warm"],
+        ["Zephyr", "Zephyr (F) — Bright, friendly"],
+        ["Kore", "Kore (F) — Firm, crisp"],
+        ["Leda", "Leda (F) — Youthful, clear"],
+        ["Callirrhoe", "Callirrhoe (F) — Easy-going"],
+        ["Autonoe", "Autonoe (F) — Bright"],
+        ["Despina", "Despina (F) — Smooth"],
+        ["Erinome", "Erinome (F) — Clear"],
+        ["Laomedeia", "Laomedeia (F) — Upbeat"],
+        ["Achernar", "Achernar (F) — Soft"],
+        ["Gacrux", "Gacrux (F) — Mature"],
+        ["Pulcherrima", "Pulcherrima (F) — Forward"],
+        ["Vindemiatrix", "Vindemiatrix (F) — Gentle"],
+        ["Sulafat", "Sulafat (F) — Warm"],
+        ["Puck", "Puck (M) — Upbeat, lively"],
+        ["Charon", "Charon (M) — Informative, calm"],
+        ["Fenrir", "Fenrir (M) — Excitable, resonant"],
+        ["Orus", "Orus (M) — Firm"],
+        ["Enceladus", "Enceladus (M) — Breathy"],
+        ["Iapetus", "Iapetus (M) — Clear"],
+        ["Umbriel", "Umbriel (M) — Easy-going"],
+        ["Algieba", "Algieba (M) — Smooth"],
+        ["Algenib", "Algenib (M) — Gravelly"],
+        ["Rasalgethi", "Rasalgethi (M) — Informative"],
+        ["Alnilam", "Alnilam (M) — Firm"],
+        ["Schedar", "Schedar (M) — Even"],
+        ["Achird", "Achird (M) — Friendly"],
+        ["Zubenelgenubi", "Zubenelgenubi (M) — Casual"],
+        ["Sadachbia", "Sadachbia (M) — Lively"],
+        ["Sadaltager", "Sadaltager (M) — Knowledgeable"],
       ];
 
-      [voiceSelect, agyVoiceSelect].forEach((sel) => {
-        if (!sel) return;
-        sel.innerHTML = "";
+      if (voiceSelect) {
+        voiceSelect.innerHTML = "";
         VOICE_OPTIONS.forEach(([val, label]) => {
           const opt = document.createElement("option");
           opt.value = val;
           opt.textContent = label;
-          sel.appendChild(opt);
+          voiceSelect.appendChild(opt);
         });
-      });
+      }
 
       const SVG_MIC_ON =
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -689,6 +730,11 @@
       let wakeLock = null;
       let isConnected = false;
       let isMuted = false;
+      let hasMic = true;
+      let micUnavailableReason = "";
+      let hasAudioOutput = true;
+      let audioOutputUnavailableReason = "";
+      let noticeTimer = null;
       let callStartMs = 0;
       let timerInterval = null;
       let pingInterval = null;
@@ -726,7 +772,6 @@
 
       function getToken() { return localStorage.getItem("agy_live_token") || ""; }
       function getVoice() { return localStorage.getItem("agy_live_voice") || "Aoede"; }
-      function getAgyVoice() { return localStorage.getItem("agy_live_agy_voice") || "Charon"; }
       function getLang() { return localStorage.getItem("agy_live_lang") || "en-GB"; }
       function getModel() { return localStorage.getItem("agy_live_model") || "models/gemini-4-live"; }
       function getEchoMode() { return localStorage.getItem("agy_live_echo") || "speaker"; }
@@ -739,9 +784,35 @@
       let speakerMode = getSavedSpeakerMode();
       let speakerMuted = speakerMode === "muted";
 
+      const noticePopup = $("noticePopup");
+      const noticeText = $("noticeText");
+      const noticeClose = $("noticeClose");
+
+      function hideNotice() {
+        if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
+        if (noticePopup) noticePopup.classList.remove("open");
+      }
+
+      function showNotice(message) {
+        if (!noticePopup || !noticeText) {
+          alert(message);
+          return;
+        }
+        noticeText.textContent = message;
+        noticePopup.classList.add("open");
+        if (noticeTimer) clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(hideNotice, 4500);
+      }
+      if (noticeClose) noticeClose.addEventListener("click", hideNotice);
+
       function syncMicMuteBtn() {
         if (!muteBtn) return;
-        if (isMuted) {
+        if (!hasMic) {
+          muteBtn.className = "call-btn mute active";
+          muteBtn.innerHTML = SVG_MIC_OFF + "<span>No Mic</span>";
+          muteBtn.title = micUnavailableReason || "No microphone found on this device";
+          muteBtn.setAttribute("aria-label", "No microphone found");
+        } else if (isMuted) {
           muteBtn.className = "call-btn mute active";
           muteBtn.innerHTML = SVG_MIC_OFF + "<span>Mic Off</span>";
           muteBtn.title = "Unmute microphone";
@@ -759,19 +830,24 @@
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({
             type: "speaker_state",
-            mode: speakerMode,
-            muted: speakerMuted,
+            mode: hasAudioOutput ? speakerMode : "muted",
+            muted: !hasAudioOutput || speakerMuted,
           }));
         }
       }
 
       function syncSpeakerBtn() {
         if (!speakerBtn || !speakerIcon || !speakerBadge) return;
-        speakerIcon.innerHTML = speakerMuted ? SVG_SPEAKER_OFF : SVG_SPEAKER_ON;
+        const effMuted = !hasAudioOutput || speakerMuted;
+        speakerIcon.innerHTML = effMuted ? SVG_SPEAKER_OFF : SVG_SPEAKER_ON;
         speakerBtn.classList.remove("speaker-muted", "speaker-on-locked", "speaker-auto-on", "speaker-auto-muted");
         speakerBadge.classList.remove("auto-on", "auto-muted");
 
-        if (speakerMode === "auto") {
+        if (!hasAudioOutput) {
+          speakerBtn.classList.add("speaker-muted");
+          speakerBtn.title = audioOutputUnavailableReason || "No audio playback device found";
+          speakerBtn.setAttribute("aria-label", "No audio playback device found");
+        } else if (speakerMode === "auto") {
           if (speakerMuted) {
             speakerBtn.classList.add("speaker-auto-muted");
             speakerBadge.classList.add("auto-muted");
@@ -795,6 +871,9 @@
       }
 
       function applySpeakerMuteState(notifyServer = true) {
+        if (!hasAudioOutput) {
+          speakerMuted = true;
+        }
         if (playGain) {
           playGain.gain.value = speakerMuted ? 0 : 0.85;
         }
@@ -807,8 +886,33 @@
         }
       }
 
-      function setSpeakerMode(newMode, showHint = false) {
-        speakerMode = (newMode === "auto" || newMode === "muted" || newMode === "unmuted") ? newMode : "auto";
+      async function setSpeakerMode(newMode, showHint = false) {
+        const normalized = (newMode === "auto" || newMode === "muted" || newMode === "unmuted") ? newMode : "auto";
+        if (normalized !== "muted") {
+          if (!hasAudioOutput) {
+            // Re-check once in case speakers/headphones were just plugged in
+            const ok = isConnected ? await initAudioPlayback() : (await detectAudioOutput()).available;
+            if (!ok) {
+              speakerMuted = true;
+              applySpeakerMuteState(true);
+              showNotice(audioOutputUnavailableReason || "No audio playback device found on this device.");
+              return false;
+            }
+            hasAudioOutput = true;
+            audioOutputUnavailableReason = "";
+          } else if (!isConnected) {
+            const probe = await detectAudioOutput();
+            if (!probe.available) {
+              hasAudioOutput = false;
+              audioOutputUnavailableReason = probe.reason;
+              speakerMuted = true;
+              applySpeakerMuteState(false);
+              showNotice(audioOutputUnavailableReason);
+              return false;
+            }
+          }
+        }
+        speakerMode = normalized;
         localStorage.setItem("agy_live_speaker_mode", speakerMode);
         if (speakerMode === "muted") {
           speakerMuted = true;
@@ -826,19 +930,61 @@
               : "Speaker: Auto (spoken=audio, typed=silent)";
           statusPill.textContent = hint;
         }
+        return true;
       }
 
-      function cycleSpeakerMode() {
+      async function cycleSpeakerMode() {
+        if (!hasAudioOutput) {
+          const ok = await initAudioPlayback();
+          if (!ok) {
+            speakerMuted = true;
+            syncSpeakerBtn();
+            showNotice(audioOutputUnavailableReason || "No audio playback device found on this device.");
+            return;
+          }
+          // Output device is now available — unmute cleanly
+          await setSpeakerMode("unmuted", true);
+          return;
+        }
         if (speakerMode === "auto") {
           // One-tap intuitive toggle out of Auto: mute if currently audible, unmute if auto-muted
-          setSpeakerMode(speakerMuted ? "unmuted" : "muted", true);
+          await setSpeakerMode(speakerMuted ? "unmuted" : "muted", true);
         } else if (speakerMode === "muted") {
-          setSpeakerMode("unmuted", true);
+          await setSpeakerMode("unmuted", true);
         } else {
-          setSpeakerMode("auto", true);
+          await setSpeakerMode("auto", true);
         }
       }
       syncSpeakerBtn();
+
+      function applyIdleStatus() {
+        if (!isConnected) return;
+        const needsTap =
+          (hasMic && captureCtx && captureCtx.state === "suspended") ||
+          (hasAudioOutput && !speakerMuted && playCtx && playCtx.state === "suspended");
+        if (needsTap) {
+          setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
+          return;
+        }
+        if (!hasMic && !hasAudioOutput) {
+          setStatus("Text chat only — no mic or speaker found", "live", "muted", "Text Only");
+        } else if (!hasMic) {
+          setStatus(
+            speakerMuted ? "No mic — speaker muted (type below)" : "No mic — type a message below",
+            "live",
+            "muted",
+            "No Mic"
+          );
+        } else if (isMuted) {
+          setStatus("Microphone muted", "", "muted", "Mic Muted");
+        } else if (!hasAudioOutput) {
+          setStatus("Listening — no speaker found (text replies)", "live", "listening", "Listening");
+        } else if (speakerMuted) {
+          setStatus("Listening — speaker muted", "live", "listening", "Listening");
+        } else {
+          setStatus("Listening — talk naturally", "live", "listening", "Listening");
+        }
+      }
 
       function setStatus(pill, dotClass, orbClass, label) {
         statusPill.textContent = pill;
@@ -1315,18 +1461,13 @@
         aiTurnActive = false;
         lastPlaybackEndMs = 0;
         bargeInFrames = 0;
-        if (isConnected && !isMuted) {
-          setStatus(
-            speakerMuted ? "Listening — speaker muted" : "Listening — talk naturally",
-            "live",
-            "listening",
-            "Listening"
-          );
+        if (isConnected) {
+          applyIdleStatus();
         }
       }
 
       function playPcm24k(arrayBuffer) {
-        if (speakerMuted) return;
+        if (speakerMuted || !hasAudioOutput) return;
         if (!playCtx || !playWorkletNode) return;
         clearBufferStallTimer();
         if (playCtx.state === "suspended") playCtx.resume();
@@ -1362,268 +1503,365 @@
         } catch (_) {}
       }
 
-      async function startAudioCapture() {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            channelCount: 1,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            googEchoCancellation: true,
-            googNoiseSuppression: true,
-            googHighpassFilter: true,
-          },
-          video: false,
-        });
+      async function tryResumeAudioCtx(ctx) {
+        if (!ctx || ctx.state !== "suspended") return;
+        try {
+          await Promise.race([
+            ctx.resume(),
+            new Promise((resolve) => setTimeout(resolve, 250)),
+          ]);
+        } catch (_) {}
+      }
 
-        async function tryResume(ctx) {
-          if (!ctx || ctx.state !== "suspended") return;
+      async function detectAudioOutput() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) {
+          return { available: false, reason: "Audio playback is not supported in this browser." };
+        }
+        // Only treat 0 audiooutput devices as missing on browsers that expose audiooutput enumeration (Chromium)
+        const supportsOutputEnum =
+          (typeof HTMLMediaElement !== "undefined" && "sinkId" in HTMLMediaElement.prototype) ||
+          (typeof AudioCtx.prototype.setSinkId === "function");
+        if (supportsOutputEnum && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
           try {
-            await Promise.race([
-              ctx.resume(),
-              new Promise((resolve) => setTimeout(resolve, 250)),
-            ]);
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const outputs = devices.filter((d) => d.kind === "audiooutput");
+            if (outputs.length === 0) {
+              return { available: false, reason: "No audio playback device found on this device." };
+            }
           } catch (_) {}
         }
+        return { available: true, reason: "" };
+      }
 
-        captureCtx = new (window.AudioContext || window.webkitAudioContext)();
-        await tryResume(captureCtx);
+      async function initAudioPlayback() {
+        const probe = await detectAudioOutput();
+        if (!probe.available) {
+          hasAudioOutput = false;
+          audioOutputUnavailableReason = probe.reason;
+          speakerMuted = true;
+          syncSpeakerBtn();
+          return false;
+        }
+        if (playCtx && playWorkletNode && playGain) {
+          hasAudioOutput = true;
+          audioOutputUnavailableReason = "";
+          await tryResumeAudioCtx(playCtx);
+          return true;
+        }
+        try {
+          if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
+          if (playWorkletNode) { try { playWorkletNode.disconnect(); } catch (_) {} playWorkletNode = null; }
+          if (playCtx) { try { await playCtx.close(); } catch (_) {} playCtx = null; }
+          playGain = null;
+          playAnalyser = null;
 
-        playCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
-        await tryResume(playCtx);
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          playCtx = new AudioCtx({ sampleRate: 24000 });
+          await tryResumeAudioCtx(playCtx);
 
-        if (captureCtx.state === "suspended" || playCtx.state === "suspended") {
+          // Master playback gain (0.85 prevents speaker clipping that breaks hardware AEC)
+          playGain = playCtx.createGain();
+          playGain.gain.value = speakerMuted ? 0 : 0.85;
+          playGain.connect(playCtx.destination);
+
+          // Continuous AudioWorklet ring buffer for glitch-free 24kHz PCM playback
+          const playerWorkletCode = `
+            class Pcm24kPlayer extends AudioWorkletProcessor {
+              constructor() {
+                super();
+                this._cap = 24000 * 120;
+                this._ring = new Float32Array(this._cap);
+                this._read = 0;
+                this._write = 0;
+                this._avail = 0;
+                this._frac = 0;
+                this._step = 24000 / sampleRate;
+                this._prebuf = 2400; // 100ms at 24kHz
+                this._buffering = true;
+                this._playing = false;
+                this.port.onmessage = (ev) => {
+                  const msg = ev.data;
+                  if (msg.type === "clear") {
+                    this._read = 0;
+                    this._write = 0;
+                    this._avail = 0;
+                    this._frac = 0;
+                    this._buffering = true;
+                    if (this._playing) {
+                      this._playing = false;
+                      this.port.postMessage({ type: "state", playing: false });
+                    }
+                  } else if (msg.type === "pcm" && msg.samples) {
+                    const s = msg.samples;
+                    for (let i = 0; i < s.length; i++) {
+                      this._ring[this._write] = s[i];
+                      this._write = (this._write + 1) % this._cap;
+                      if (this._avail < this._cap) {
+                        this._avail++;
+                      } else {
+                        this._read = (this._read + 1) % this._cap;
+                      }
+                    }
+                  }
+                };
+              }
+              process(inputs, outputs) {
+                const out = outputs[0] && outputs[0][0];
+                if (!out) return true;
+                if (this._buffering) {
+                  if (this._avail >= this._prebuf) {
+                    this._buffering = false;
+                    if (!this._playing) {
+                      this._playing = true;
+                      this.port.postMessage({ type: "state", playing: true });
+                    }
+                  } else {
+                    out.fill(0);
+                    return true;
+                  }
+                }
+                for (let i = 0; i < out.length; i++) {
+                  if (this._avail <= 1) {
+                    out.fill(0, i);
+                    this._buffering = true;
+                    if (this._playing) {
+                      this._playing = false;
+                      this.port.postMessage({ type: "state", playing: false });
+                    }
+                    break;
+                  }
+                  const s0 = this._ring[this._read];
+                  const s1 = this._ring[(this._read + 1) % this._cap];
+                  out[i] = s0 + (s1 - s0) * this._frac;
+                  this._frac += this._step;
+                  const adv = Math.floor(this._frac);
+                  if (adv > 0) {
+                    this._frac -= adv;
+                    const stepAdv = Math.min(adv, this._avail);
+                    this._read = (this._read + stepAdv) % this._cap;
+                    this._avail -= stepAdv;
+                  }
+                }
+                return true;
+              }
+            }
+            registerProcessor("pcm24k-player", Pcm24kPlayer);
+          `;
+          const playerBlob = new Blob([playerWorkletCode], { type: "application/javascript" });
+          const playerUrl = URL.createObjectURL(playerBlob);
+          await playCtx.audioWorklet.addModule(playerUrl);
+          URL.revokeObjectURL(playerUrl);
+          playWorkletNode = new AudioWorkletNode(playCtx, "pcm24k-player", {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [1],
+          });
+          playWorkletNode.port.onmessage = (ev) => {
+            if (ev.data && ev.data.type === "state") {
+              isPlayingAudio = !!ev.data.playing;
+              if (isPlayingAudio) {
+                clearBufferStallTimer();
+              } else {
+                lastPlaybackEndMs = Date.now();
+                bargeInFrames = 0;
+                if (isConnected) {
+                  if (aiTurnActive && !speakerMuted && hasAudioOutput) {
+                    clearBufferStallTimer();
+                    bufferStallTimer = setTimeout(() => {
+                      if (isConnected && aiTurnActive && !isPlayingAudio && !speakerMuted) {
+                        setStatus("Waiting for audio stream...", "live", "thinking", "Buffering...");
+                      }
+                    }, 500);
+                  } else {
+                    applyIdleStatus();
+                  }
+                }
+              }
+            }
+          };
+          playAnalyser = playCtx.createAnalyser();
+          playAnalyser.fftSize = 128;
+          playAnalyser.smoothingTimeConstant = 0.78;
+          playWorkletNode.connect(playAnalyser);
+          playAnalyser.connect(playGain);
+
+          // Ultra-quiet oscillator keeps Bluetooth / Android audio pipeline warm
+          const gain = playCtx.createGain();
+          gain.gain.value = 0.00005;
+          keepAliveOsc = playCtx.createOscillator();
+          keepAliveOsc.frequency.value = 200;
+          keepAliveOsc.connect(gain);
+          gain.connect(playCtx.destination);
+          keepAliveOsc.start();
+
+          hasAudioOutput = true;
+          audioOutputUnavailableReason = "";
+          return true;
+        } catch (err) {
+          console.warn("Audio playback init failed:", err);
+          if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
+          if (playWorkletNode) { try { playWorkletNode.disconnect(); } catch (_) {} playWorkletNode = null; }
+          if (playCtx) { try { await playCtx.close(); } catch (_) {} playCtx = null; }
+          playGain = null;
+          playAnalyser = null;
+          hasAudioOutput = false;
+          audioOutputUnavailableReason = "No audio playback device found on this device.";
+          speakerMuted = true;
+          syncSpeakerBtn();
+          return false;
+        }
+      }
+
+      async function initMicCapture() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          hasMic = false;
+          isMuted = true;
+          micUnavailableReason = "No microphone available (browser does not support microphone capture here).";
+          syncMicMuteBtn();
+          return false;
+        }
+        try {
+          if (workletNode) { try { workletNode.disconnect(); } catch (_) {} workletNode = null; }
+          if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+          if (captureCtx) { try { await captureCtx.close(); } catch (_) {} captureCtx = null; }
+          micAnalyser = null;
+
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              channelCount: 1,
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              googEchoCancellation: true,
+              googNoiseSuppression: true,
+              googHighpassFilter: true,
+            },
+            video: false,
+          });
+
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          captureCtx = new AudioCtx();
+          await tryResumeAudioCtx(captureCtx);
+
+          const source = captureCtx.createMediaStreamSource(micStream);
+          const workletCode = `
+            class Pcm16Downsampler extends AudioWorkletProcessor {
+              constructor() {
+                super();
+                this._ratio = sampleRate / 16000;
+                this._buf = [];
+                this._pos = 0;
+              }
+              process(inputs) {
+                const input = inputs[0];
+                if (!input || !input[0]) return true;
+                const ch = input[0];
+                let sumSq = 0;
+                for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+                const rms = Math.sqrt(sumSq / ch.length);
+                while (this._pos < ch.length) {
+                  const idx = Math.floor(this._pos);
+                  const frac = this._pos - idx;
+                  const s0 = ch[idx] || 0;
+                  const s1 = ch[idx + 1] !== undefined ? ch[idx + 1] : s0;
+                  const val = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+                  this._buf.push(val < 0 ? val * 32768 : val * 32767);
+                  this._pos += this._ratio;
+                }
+                this._pos -= ch.length;
+                if (this._buf.length >= 1600) {
+                  const chunk = new Int16Array(this._buf.splice(0, 1600));
+                  this.port.postMessage({ pcm: chunk.buffer, rms }, [chunk.buffer]);
+                }
+                return true;
+              }
+            }
+            registerProcessor("pcm16-downsampler", Pcm16Downsampler);
+          `;
+          const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" }));
+          await captureCtx.audioWorklet.addModule(blobUrl);
+          URL.revokeObjectURL(blobUrl);
+
+          workletNode = new AudioWorkletNode(captureCtx, "pcm16-downsampler");
+          workletNode.port.onmessage = (ev) => {
+            const { pcm, rms } = ev.data;
+            if (!isConnected || isMuted || !hasMic) return;
+            const aiSpeaking =
+              !speakerMuted && (
+                aiTurnActive ||
+                isPlayingAudio ||
+                (Date.now() - lastPlaybackEndMs < PLAYBACK_TAIL_MS)
+              );
+            if (aiSpeaking) {
+              if (getEchoMode() === "speaker") {
+                // Strict half-duplex on speakerphone/car: never feed speaker echo back into Gemini
+                return;
+              }
+              if (rms >= HEADPHONE_BARGE_IN_RMS) {
+                bargeInFrames += 1;
+              } else {
+                bargeInFrames = 0;
+              }
+              if (bargeInFrames < 2) {
+                return;
+              }
+            } else {
+              bargeInFrames = 0;
+            }
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(pcm);
+            }
+            if (!isPlayingAudio) {
+              const glowAlpha = Math.min(0.85, 0.2 + rms * 3.0);
+              orbRing.style.borderColor = `rgba(52, 211, 153, ${glowAlpha.toFixed(2)})`;
+            }
+          };
+          micAnalyser = captureCtx.createAnalyser();
+          micAnalyser.fftSize = 128;
+          micAnalyser.smoothingTimeConstant = 0.78;
+          source.connect(micAnalyser);
+          source.connect(workletNode);
+
+          hasMic = true;
+          micUnavailableReason = "";
+          return true;
+        } catch (err) {
+          console.warn("Microphone unavailable — starting in muted/text-only mode:", err);
+          if (workletNode) { try { workletNode.disconnect(); } catch (_) {} workletNode = null; }
+          if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+          if (captureCtx) { try { await captureCtx.close(); } catch (_) {} captureCtx = null; }
+          micAnalyser = null;
+          hasMic = false;
+          isMuted = true;
+          const errName = (err && err.name) || "";
+          if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+            micUnavailableReason = "No microphone found on this device.";
+          } else if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+            micUnavailableReason = "Microphone access was denied by the browser.";
+          } else {
+            micUnavailableReason = "No microphone available (" + ((err && err.message) || errName || "unavailable") + ").";
+          }
+          syncMicMuteBtn();
+          return false;
+        }
+      }
+
+      async function startAudioCapture() {
+        await initAudioPlayback();
+        await initMicCapture();
+
+        if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
           const unlockAudio = () => {
             if (captureCtx && captureCtx.state === "suspended") captureCtx.resume().catch(() => {});
             if (playCtx && playCtx.state === "suspended") playCtx.resume().catch(() => {});
-            if (isConnected && !isMuted && !aiTurnActive && !isPlayingAudio) {
-              setStatus("Listening — talk naturally", "live", "listening", "Listening");
+            if (isConnected && !aiTurnActive && !isPlayingAudio) {
+              applyIdleStatus();
             }
           };
           document.addEventListener("pointerdown", unlockAudio, { once: true, capture: true });
           document.addEventListener("touchstart", unlockAudio, { once: true, capture: true });
         }
-
-        // Master playback gain (0.85 prevents speaker clipping that breaks hardware AEC)
-        playGain = playCtx.createGain();
-        playGain.gain.value = speakerMuted ? 0 : 0.85;
-        playGain.connect(playCtx.destination);
-
-        // Continuous AudioWorklet ring buffer for glitch-free 24kHz PCM playback
-        const playerWorkletCode = `
-          class Pcm24kPlayer extends AudioWorkletProcessor {
-            constructor() {
-              super();
-              this._cap = 24000 * 120;
-              this._ring = new Float32Array(this._cap);
-              this._read = 0;
-              this._write = 0;
-              this._avail = 0;
-              this._frac = 0;
-              this._step = 24000 / sampleRate;
-              this._prebuf = 2400; // 100ms at 24kHz
-              this._buffering = true;
-              this._playing = false;
-              this.port.onmessage = (ev) => {
-                const msg = ev.data;
-                if (msg.type === "clear") {
-                  this._read = 0;
-                  this._write = 0;
-                  this._avail = 0;
-                  this._frac = 0;
-                  this._buffering = true;
-                  if (this._playing) {
-                    this._playing = false;
-                    this.port.postMessage({ type: "state", playing: false });
-                  }
-                } else if (msg.type === "pcm" && msg.samples) {
-                  const s = msg.samples;
-                  for (let i = 0; i < s.length; i++) {
-                    this._ring[this._write] = s[i];
-                    this._write = (this._write + 1) % this._cap;
-                    if (this._avail < this._cap) {
-                      this._avail++;
-                    } else {
-                      this._read = (this._read + 1) % this._cap;
-                    }
-                  }
-                }
-              };
-            }
-            process(inputs, outputs) {
-              const out = outputs[0] && outputs[0][0];
-              if (!out) return true;
-              if (this._buffering) {
-                if (this._avail >= this._prebuf) {
-                  this._buffering = false;
-                  if (!this._playing) {
-                    this._playing = true;
-                    this.port.postMessage({ type: "state", playing: true });
-                  }
-                } else {
-                  out.fill(0);
-                  return true;
-                }
-              }
-              for (let i = 0; i < out.length; i++) {
-                if (this._avail <= 1) {
-                  out.fill(0, i);
-                  this._buffering = true;
-                  if (this._playing) {
-                    this._playing = false;
-                    this.port.postMessage({ type: "state", playing: false });
-                  }
-                  break;
-                }
-                const s0 = this._ring[this._read];
-                const s1 = this._ring[(this._read + 1) % this._cap];
-                out[i] = s0 + (s1 - s0) * this._frac;
-                this._frac += this._step;
-                const adv = Math.floor(this._frac);
-                if (adv > 0) {
-                  this._frac -= adv;
-                  const stepAdv = Math.min(adv, this._avail);
-                  this._read = (this._read + stepAdv) % this._cap;
-                  this._avail -= stepAdv;
-                }
-              }
-              return true;
-            }
-          }
-          registerProcessor("pcm24k-player", Pcm24kPlayer);
-        `;
-        const playerBlob = new Blob([playerWorkletCode], { type: "application/javascript" });
-        const playerUrl = URL.createObjectURL(playerBlob);
-        await playCtx.audioWorklet.addModule(playerUrl);
-        URL.revokeObjectURL(playerUrl);
-        playWorkletNode = new AudioWorkletNode(playCtx, "pcm24k-player", {
-          numberOfInputs: 0,
-          numberOfOutputs: 1,
-          outputChannelCount: [1],
-        });
-        playWorkletNode.port.onmessage = (ev) => {
-          if (ev.data && ev.data.type === "state") {
-            isPlayingAudio = !!ev.data.playing;
-            if (isPlayingAudio) {
-              clearBufferStallTimer();
-            } else {
-              lastPlaybackEndMs = Date.now();
-              bargeInFrames = 0;
-              if (isConnected && !isMuted) {
-                if (aiTurnActive && !speakerMuted) {
-                  clearBufferStallTimer();
-                  bufferStallTimer = setTimeout(() => {
-                    if (isConnected && aiTurnActive && !isPlayingAudio && !speakerMuted) {
-                      setStatus("Waiting for audio stream...", "live", "thinking", "Buffering...");
-                    }
-                  }, 500);
-                } else if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
-                  setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
-                } else {
-                  setStatus(
-                    speakerMuted ? "Listening — speaker muted" : "Listening — talk naturally",
-                    "live",
-                    "listening",
-                    "Listening"
-                  );
-                }
-              }
-            }
-          }
-        };
-        playAnalyser = playCtx.createAnalyser();
-        playAnalyser.fftSize = 128;
-        playAnalyser.smoothingTimeConstant = 0.78;
-        playWorkletNode.connect(playAnalyser);
-        playAnalyser.connect(playGain);
-
-        // Ultra-quiet oscillator keeps Bluetooth / Android audio pipeline warm
-        const gain = playCtx.createGain();
-        gain.gain.value = 0.00005;
-        keepAliveOsc = playCtx.createOscillator();
-        keepAliveOsc.frequency.value = 200;
-        keepAliveOsc.connect(gain);
-        gain.connect(playCtx.destination);
-        keepAliveOsc.start();
-
-        const source = captureCtx.createMediaStreamSource(micStream);
-        const workletCode = `
-          class Pcm16Downsampler extends AudioWorkletProcessor {
-            constructor() {
-              super();
-              this._ratio = sampleRate / 16000;
-              this._buf = [];
-              this._pos = 0;
-            }
-            process(inputs) {
-              const input = inputs[0];
-              if (!input || !input[0]) return true;
-              const ch = input[0];
-              let sumSq = 0;
-              for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
-              const rms = Math.sqrt(sumSq / ch.length);
-              while (this._pos < ch.length) {
-                const idx = Math.floor(this._pos);
-                const frac = this._pos - idx;
-                const s0 = ch[idx] || 0;
-                const s1 = ch[idx + 1] !== undefined ? ch[idx + 1] : s0;
-                const val = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
-                this._buf.push(val < 0 ? val * 32768 : val * 32767);
-                this._pos += this._ratio;
-              }
-              this._pos -= ch.length;
-              if (this._buf.length >= 1600) {
-                const chunk = new Int16Array(this._buf.splice(0, 1600));
-                this.port.postMessage({ pcm: chunk.buffer, rms }, [chunk.buffer]);
-              }
-              return true;
-            }
-          }
-          registerProcessor("pcm16-downsampler", Pcm16Downsampler);
-        `;
-        const blobUrl = URL.createObjectURL(new Blob([workletCode], { type: "application/javascript" }));
-        await captureCtx.audioWorklet.addModule(blobUrl);
-        URL.revokeObjectURL(blobUrl);
-
-        workletNode = new AudioWorkletNode(captureCtx, "pcm16-downsampler");
-        workletNode.port.onmessage = (ev) => {
-          const { pcm, rms } = ev.data;
-          if (!isConnected || isMuted) return;
-          const aiSpeaking =
-            !speakerMuted && (
-              aiTurnActive ||
-              isPlayingAudio ||
-              (Date.now() - lastPlaybackEndMs < PLAYBACK_TAIL_MS)
-            );
-          if (aiSpeaking) {
-            if (getEchoMode() === "speaker") {
-              // Strict half-duplex on speakerphone/car: never feed speaker echo back into Gemini
-              return;
-            }
-            if (rms >= HEADPHONE_BARGE_IN_RMS) {
-              bargeInFrames += 1;
-            } else {
-              bargeInFrames = 0;
-            }
-            if (bargeInFrames < 2) {
-              return;
-            }
-          } else {
-            bargeInFrames = 0;
-          }
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(pcm);
-          }
-          if (!isPlayingAudio) {
-            const glowAlpha = Math.min(0.85, 0.2 + rms * 3.0);
-            orbRing.style.borderColor = `rgba(52, 211, 153, ${glowAlpha.toFixed(2)})`;
-          }
-        };
-        micAnalyser = captureCtx.createAnalyser();
-        micAnalyser.fftSize = 128;
-        micAnalyser.smoothingTimeConstant = 0.78;
-        source.connect(micAnalyser);
-        source.connect(workletNode);
         startWaveformLoop();
       }
 
@@ -1646,11 +1884,10 @@
             token,
             model: getModel(),
             voice: getVoice(),
-            agy_voice: getAgyVoice(),
             lang: getLang(),
             direct: isDirectMode ? "1" : "0",
-            speaker_mode: speakerMode,
-            speaker_muted: speakerMuted ? "1" : "0",
+            speaker_mode: hasAudioOutput ? speakerMode : "muted",
+            speaker_muted: (!hasAudioOutput || speakerMuted) ? "1" : "0",
           });
           ws = new WebSocket(`${proto}//${location.host}/api/agy_live/ws?${qs}`);
           ws.binaryType = "arraybuffer";
@@ -1661,7 +1898,7 @@
 
           ws.onmessage = (ev) => {
             if (ev.data instanceof ArrayBuffer) {
-              if (speakerMuted) return;
+              if (speakerMuted || !hasAudioOutput) return;
               aiTurnActive = true;
               playPcm24k(ev.data);
               return;
@@ -1671,8 +1908,9 @@
 
             if (msg.type === "ready") {
               isConnected = true;
-              isMuted = false;
+              isMuted = !hasMic;
               syncMicMuteBtn();
+              syncSpeakerBtn();
               aiTurnActive = false;
               callStartMs = Date.now();
               timerInterval = setInterval(() => {
@@ -1686,23 +1924,14 @@
               }, 20000);
               callBtn.disabled = false;
               callBtn.className = "call-btn end";
-              callBtn.textContent = "📞 End Call";
+              callBtn.textContent = "📞 End";
               muteBtn.disabled = false;
               $("camBtn").disabled = false;
-              if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
-                setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
-              } else {
-                setStatus(
-                  speakerMuted ? "Listening — speaker muted" : "Listening — talk naturally",
-                  "live",
-                  "listening",
-                  "Listening"
-                );
-              }
+              applyIdleStatus();
             } else if (msg.type === "interrupted") {
               stopPlayback(false);
             } else if (msg.type === "input_transcript") {
-              if (speakerMode === "auto" && speakerMuted) {
+              if (hasAudioOutput && speakerMode === "auto" && speakerMuted) {
                 speakerMuted = false;
                 applySpeakerMuteState(true);
               }
@@ -1734,16 +1963,11 @@
               currentAiBubble = null;
               currentAiBody = null;
               if (!isPlayingAudio) {
-                if (!speakerMuted) {
+                if (!speakerMuted && hasAudioOutput) {
                   lastPlaybackEndMs = Date.now();
                 }
-                if (isConnected && !isMuted) {
-                  setStatus(
-                    speakerMuted ? "Listening — speaker muted" : "Listening — talk naturally",
-                    "live",
-                    "listening",
-                    "Listening"
-                  );
+                if (isConnected) {
+                  applyIdleStatus();
                 }
               }
             } else if (msg.type === "tool_start") {
@@ -1793,17 +2017,8 @@
                 }
                 hideToolBanner();
               }
-              if (isConnected && !isPlayingAudio && !isMuted) {
-                if ((captureCtx && captureCtx.state === "suspended") || (playCtx && playCtx.state === "suspended")) {
-                  setStatus("Connected — tap anywhere once to enable audio", "live", "listening", "Tap Audio");
-                } else {
-                  setStatus(
-                    speakerMuted ? "Listening — speaker muted" : "Listening — talk naturally",
-                    "live",
-                    "listening",
-                    "Listening"
-                  );
-                }
+              if (isConnected && !isPlayingAudio) {
+                applyIdleStatus();
               }
             } else if (msg.type === "error") {
               setStatus("Error: " + msg.message, "err", "", "Error");
@@ -1811,19 +2026,21 @@
             }
           };
 
+          let wsHadError = false;
           ws.onclose = (ev) => {
             const wasConnected = isConnected;
             cleanupCall();
             if (ev.code === 1008 || ev.code === 4401) {
               setStatus("Unauthorized — check token in settings", "err", "", "Auth Error");
-            } else if (!wasConnected) {
-              setStatus("Connection failed — check token or network", "err", "", "Tap to Call");
+            } else if (!wasConnected && (wsHadError || (!ev.wasClean && ev.code !== 1000 && ev.code !== 1001))) {
+              setStatus("Connection failed — check token or network", "err", "", "Go Live");
             } else {
-              setStatus("Call ended — tap wave to reconnect", "", "", "Tap to Call");
+              setStatus("Disconnected — press Go Live to connect", "", "", "Go Live");
             }
           };
 
           ws.onerror = () => {
+            wsHadError = true;
             setStatus("WebSocket error", "err", "", "Error");
           };
         } catch (err) {
@@ -1835,6 +2052,11 @@
       function cleanupCall() {
         isConnected = false;
         isMuted = false;
+        hasMic = true;
+        micUnavailableReason = "";
+        hasAudioOutput = true;
+        audioOutputUnavailableReason = "";
+        speakerMuted = speakerMode === "muted";
         activeToolsCount = 0;
         currentUserBubble = null;
         currentAiBubble = null;
@@ -1861,9 +2083,10 @@
         orbRing.style.borderColor = "rgba(96, 165, 250, 0.22)";
         callBtn.disabled = false;
         callBtn.className = "call-btn start";
-        callBtn.textContent = "🎙️ Start Live Call";
+        callBtn.textContent = "🎙️ Go Live";
         muteBtn.disabled = true;
         syncMicMuteBtn();
+        syncSpeakerBtn();
         $("camBtn").disabled = true;
         if ("mediaSession" in navigator) {
           try { navigator.mediaSession.playbackState = "none"; } catch (_) {}
@@ -1872,23 +2095,78 @@
 
       function endCall() {
         cleanupCall();
-        setStatus("Call ended — tap wave to reconnect", "", "", "Tap to Call");
+        setStatus("Disconnected — press Go Live to connect", "", "", "Go Live");
       }
 
-      function toggleMute() {
+      let audioRebindTimer = null;
+      let audioRebinding = false;
+      async function rebindAudioRoute() {
+        if (audioRebinding || !isConnected || !ws || ws.readyState !== WebSocket.OPEN) return;
+        audioRebinding = true;
+        try {
+          stopPlayback(false);
+          playGain = null;
+          playAnalyser = null;
+          micAnalyser = null;
+          if (workletNode) { try { workletNode.disconnect(); } catch (_) {} workletNode = null; }
+          if (playWorkletNode) { try { playWorkletNode.disconnect(); } catch (_) {} playWorkletNode = null; }
+          if (keepAliveOsc) { try { keepAliveOsc.stop(); } catch (_) {} keepAliveOsc = null; }
+          if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+          if (captureCtx) { try { await captureCtx.close(); } catch (_) {} captureCtx = null; }
+          if (playCtx) { try { await playCtx.close(); } catch (_) {} playCtx = null; }
+
+          if (!isConnected || !ws || ws.readyState !== WebSocket.OPEN) return;
+          const prevHasMic = hasMic;
+          await startAudioCapture();
+          if (hasMic && !prevHasMic) {
+            isMuted = false;
+          }
+          syncMicMuteBtn();
+          syncSpeakerBtn();
+          sendSpeakerStateToServer();
+          if (playCtx && typeof playCtx.setSinkId === "function") {
+            try { await playCtx.setSinkId(""); } catch (_) {}
+          }
+          if (!aiTurnActive && !isPlayingAudio) {
+            applyIdleStatus();
+          }
+        } catch (err) {
+          console.warn("Audio route rebind failed:", err);
+        } finally {
+          audioRebinding = false;
+        }
+      }
+
+      if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+        navigator.mediaDevices.addEventListener("devicechange", () => {
+          if (!isConnected || !ws || ws.readyState !== WebSocket.OPEN) return;
+          if (audioRebindTimer) clearTimeout(audioRebindTimer);
+          audioRebindTimer = setTimeout(() => {
+            audioRebindTimer = null;
+            rebindAudioRoute();
+          }, 600);
+        });
+      }
+
+      async function toggleMute() {
         if (!isConnected) return;
+        if (!hasMic) {
+          // Re-check once in case a microphone/headset was just connected
+          const ok = await initMicCapture();
+          if (!ok) {
+            isMuted = true;
+            syncMicMuteBtn();
+            showNotice(micUnavailableReason || "No microphone found on this device.");
+            return;
+          }
+          isMuted = false;
+          syncMicMuteBtn();
+          applyIdleStatus();
+          return;
+        }
         isMuted = !isMuted;
         syncMicMuteBtn();
-        if (isMuted) {
-          setStatus("Microphone muted", "", "muted", "Mic Muted");
-        } else {
-          setStatus(
-            speakerMuted ? "Listening — speaker muted" : "Listening — talk naturally",
-            "live",
-            "listening",
-            "Listening"
-          );
-        }
+        applyIdleStatus();
       }
 
       function sendText() {
@@ -1911,7 +2189,6 @@
       function openSettings() {
         tokenInput.value = getToken();
         voiceSelect.value = getVoice();
-        agyVoiceSelect.value = getAgyVoice();
         speakerModeSelect.value = speakerMode;
         langSelect.value = getLang();
         modelSelect.value = getModel();
@@ -2080,27 +2357,24 @@
       textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") sendText(); });
       $("settingsBtn").addEventListener("click", openSettings);
       $("cancelSettings").addEventListener("click", () => settingsModal.classList.remove("open"));
-      $("saveSettings").addEventListener("click", () => {
+      $("saveSettings").addEventListener("click", async () => {
         const prevToken = getToken();
         const prevVoice = getVoice();
-        const prevAgyVoice = getAgyVoice();
         const prevLang = getLang();
         const prevModel = getModel();
 
         localStorage.setItem("agy_live_token", tokenInput.value.trim());
         localStorage.setItem("agy_live_voice", voiceSelect.value);
-        localStorage.setItem("agy_live_agy_voice", agyVoiceSelect.value);
         localStorage.setItem("agy_live_lang", langSelect.value);
         localStorage.setItem("agy_live_model", modelSelect.value);
         localStorage.setItem("agy_live_echo", echoSelect.value);
         localStorage.setItem("agy_live_autostart", autoStartSelect.value);
-        setSpeakerMode(speakerModeSelect.value, false);
+        await setSpeakerMode(speakerModeSelect.value, false);
         settingsModal.classList.remove("open");
 
         const needsReconnect =
           prevToken !== getToken() ||
           prevVoice !== getVoice() ||
-          prevAgyVoice !== getAgyVoice() ||
           prevLang !== getLang() ||
           prevModel !== getModel();
         if (isConnected && needsReconnect) {

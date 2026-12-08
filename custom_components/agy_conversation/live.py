@@ -60,13 +60,6 @@ ALLOWED_VOICES = {
     "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
 }
 DEFAULT_VOICE = "Aoede"
-DEFAULT_AGY_VOICE = "Charon"
-AGY_TTS_MODELS = (
-    "gemini-3.8-flash-lite-tts",
-    "gemini-3.1-flash-tts-preview",
-    "gemini-2.5-flash-preview-tts",
-)
-GEMINI_REST_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 ALLOWED_SPEAKER_MODES = {"auto", "muted", "unmuted"}
 
 ALLOWED_LANGUAGES: dict[str, str] = {
@@ -604,141 +597,6 @@ async def _execute_tool(
     return {"error": f"Unknown tool: {name}"}
 
 
-def _clean_text_for_tts(text: str) -> str:
-    """Strip markdown syntax so Gemini TTS speaks Antigravity replies naturally."""
-    cleaned = re.sub(r"```[\s\S]*?```", " ", text)
-    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
-    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
-    cleaned = re.sub(r"[*_~#]+", "", cleaned)
-    cleaned = re.sub(r"(?m)^\s*[-•]\s+", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned[:2800]
-
-
-def _strip_wav_header_if_present(raw: bytes) -> bytes:
-    """Return raw 16-bit PCM bytes, stripping any RIFF/WAV header if present."""
-    if len(raw) >= 44 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
-        idx = raw.find(b"data")
-        if idx != -1 and idx + 8 <= len(raw):
-            return raw[idx + 8 :]
-    return raw
-
-
-async def _stream_agy_tts(
-    hass: HomeAssistant,
-    api_key: str,
-    text: str,
-    voice_name: str,
-    lang: str,
-    on_audio_chunk: Any,
-    cancel_event: asyncio.Event,
-) -> bool:
-    """Stream 24 kHz 16-bit mono PCM audio for Antigravity via Gemini TTS SSE."""
-    spoken_text = _clean_text_for_tts(text)
-    if not spoken_text:
-        return False
-
-    speech_cfg: dict[str, Any] = {
-        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}
-    }
-    if lang and lang != "auto":
-        speech_cfg["languageCode"] = lang
-
-    payload = {
-        "contents": [{"parts": [{"text": spoken_text}]}],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": speech_cfg,
-        },
-    }
-    session = async_get_clientsession(hass)
-
-    for tts_model in AGY_TTS_MODELS:
-        if cancel_event.is_set():
-            return False
-        url = f"{GEMINI_REST_MODELS_URL}/{tts_model}:streamGenerateContent?alt=sse&key={api_key}"
-        emitted_any = False
-        try:
-            async with session.post(
-                url,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=45, sock_read=15),
-            ) as resp:
-                if resp.status != 200:
-                    body = await resp.text()
-                    _LOGGER.warning(
-                        "AGY TTS model %s returned HTTP %s: %s",
-                        tts_model,
-                        resp.status,
-                        body[:200],
-                    )
-                    continue
-
-                buf = ""
-                async for raw_chunk in resp.content.iter_any():
-                    if cancel_event.is_set():
-                        return emitted_any
-                    buf += raw_chunk.decode("utf-8", errors="replace")
-                    while "\n" in buf:
-                        line, buf = buf.split("\n", 1)
-                        line = line.strip()
-                        if not line.startswith("data:"):
-                            continue
-                        json_str = line[5:].strip()
-                        if not json_str:
-                            continue
-                        try:
-                            obj = json.loads(json_str)
-                        except json.JSONDecodeError:
-                            continue
-                        for cand in obj.get("candidates") or []:
-                            parts = (cand.get("content") or {}).get("parts") or []
-                            for part in parts:
-                                inline = part.get("inlineData") or {}
-                                b64_data = inline.get("data")
-                                if not b64_data:
-                                    continue
-                                pcm = _strip_wav_header_if_present(
-                                    base64.b64decode(b64_data)
-                                )
-                                if not pcm:
-                                    continue
-                                if cancel_event.is_set():
-                                    return emitted_any
-                                await on_audio_chunk(pcm)
-                                emitted_any = True
-
-                # Process any final buffered SSE line
-                tail = buf.strip()
-                if tail.startswith("data:") and not cancel_event.is_set():
-                    try:
-                        obj = json.loads(tail[5:].strip())
-                        for cand in obj.get("candidates") or []:
-                            for part in (cand.get("content") or {}).get("parts") or []:
-                                b64_data = (part.get("inlineData") or {}).get("data")
-                                if b64_data:
-                                    pcm = _strip_wav_header_if_present(
-                                        base64.b64decode(b64_data)
-                                    )
-                                    if pcm:
-                                        await on_audio_chunk(pcm)
-                                        emitted_any = True
-                    except json.JSONDecodeError:
-                        pass
-
-                if emitted_any:
-                    return True
-        except asyncio.CancelledError:
-            raise
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("AGY TTS model %s failed: %s", tts_model, err)
-            if emitted_any:
-                return True
-            continue
-
-    return False
-
-
 class AgyLivePageView(HomeAssistantView):
     """Serve the Home Assistant Antigravity Live mobile-first PWA page."""
 
@@ -887,10 +745,6 @@ class AgyLiveWebSocketView(HomeAssistantView):
         if voice not in ALLOWED_VOICES:
             voice = DEFAULT_VOICE
 
-        agy_voice = request.query.get("agy_voice", DEFAULT_AGY_VOICE)
-        if agy_voice not in ALLOWED_VOICES:
-            agy_voice = DEFAULT_AGY_VOICE
-
         lang = request.query.get("lang", DEFAULT_LANGUAGE)
         if lang not in ALLOWED_LANGUAGES:
             lang = DEFAULT_LANGUAGE
@@ -989,7 +843,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                 }
                 await gemini_ws.send_str(json.dumps(setup_msg))
                 await log_live(
-                    f"SESSION_START model={model} voice={voice} agy_voice={agy_voice} "
+                    f"SESSION_START model={model} voice={voice} "
                     f"lang={speech_cfg.get('languageCode', 'auto')} direct={int(direct_mode)} "
                     f"speaker_mode={speaker_mode}"
                 )
@@ -1001,7 +855,6 @@ class AgyLiveWebSocketView(HomeAssistantView):
                 in_flight_batches = 0
                 flush_task: asyncio.Task[Any] | None = None
                 suppress_gemini_turns = 0
-                agy_tts_cancel = asyncio.Event()
 
                 async def _delayed_flush() -> None:
                     nonlocal suppress_gemini_turns
@@ -1107,119 +960,37 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                 finally:
                                     in_flight_calls.pop(dedup_key, None)
 
-                            # Direct Antigravity delivery: distinct TTS voice OR instant silent text
+                            # When speaker is muted, deliver Antigravity's text directly without invoking Gemini Live audio
                             delivered_directly = False
                             agy_text = ""
                             if (
-                                fn_name == "ask_antigravity"
+                                speaker_muted
+                                and fn_name == "ask_antigravity"
                                 and isinstance(res, dict)
                                 and not res.get("error")
                                 and str(res.get("response") or "").strip()
                             ):
                                 agy_text = str(res["response"]).strip()
-                                want_direct = speaker_muted or (agy_voice != voice)
-                                if want_direct and was_dedup_or_cached and dedup_key in delivered_cache_keys:
+                                if was_dedup_or_cached and dedup_key in delivered_cache_keys:
                                     delivered_directly = True
-                                elif want_direct:
-                                    if speaker_muted:
-                                        if not was_dedup_or_cached:
-                                            await send_client_json(
-                                                {"type": "tool_end", "name": fn_name, "direct_delivery": True}
-                                            )
-                                            tool_end_sent = True
+                                else:
+                                    if not was_dedup_or_cached:
                                         await send_client_json(
-                                            {"type": "output_transcript", "text": agy_text, "source": "antigravity"}
+                                            {"type": "tool_end", "name": fn_name, "direct_delivery": True}
                                         )
-                                        if user_buf:
-                                            await log_live("USER: " + "".join(user_buf).strip())
-                                            user_buf.clear()
-                                        await log_live(f"AGY (silent): {agy_text}")
-                                        await send_client_json(
-                                            {"type": "turn_complete", "source": "antigravity"}
-                                        )
-                                        delivered_directly = True
-                                        delivered_cache_keys[dedup_key] = time.monotonic()
-                                    else:
-                                        agy_tts_cancel.clear()
-                                        if not was_dedup_or_cached:
-                                            await send_client_json(
-                                                {
-                                                    "type": "tool_thought",
-                                                    "name": fn_name,
-                                                    "text": f"Speaking as Antigravity ({agy_voice})...",
-                                                }
-                                            )
-                                        first_chunk_sent = False
-
-                                        async def _on_tts_chunk(pcm_bytes: bytes) -> None:
-                                            nonlocal first_chunk_sent, tool_end_sent
-                                            if speaker_muted or agy_tts_cancel.is_set() or client_ws.closed:
-                                                agy_tts_cancel.set()
-                                                return
-                                            if not first_chunk_sent:
-                                                first_chunk_sent = True
-                                                if not was_dedup_or_cached and not tool_end_sent:
-                                                    await send_client_json(
-                                                        {"type": "tool_end", "name": fn_name, "direct_delivery": True}
-                                                    )
-                                                    tool_end_sent = True
-                                                await send_client_json(
-                                                    {
-                                                        "type": "output_transcript",
-                                                        "text": agy_text,
-                                                        "source": "antigravity",
-                                                    }
-                                                )
-                                            if not client_ws.closed:
-                                                await client_ws.send_bytes(pcm_bytes)
-
-                                        tts_ok = await _stream_agy_tts(
-                                            hass,
-                                            api_key,
-                                            agy_text,
-                                            agy_voice,
-                                            lang,
-                                            _on_tts_chunk,
-                                            agy_tts_cancel,
-                                        )
-                                        if tts_ok and first_chunk_sent:
-                                            if user_buf:
-                                                await log_live("USER: " + "".join(user_buf).strip())
-                                                user_buf.clear()
-                                            await log_live(f"AGY ({agy_voice}): {agy_text}")
-                                            await send_client_json(
-                                                {"type": "turn_complete", "source": "antigravity"}
-                                            )
-                                            delivered_directly = True
-                                            delivered_cache_keys[dedup_key] = time.monotonic()
-                                        elif speaker_muted:
-                                            # User muted speaker before first TTS chunk arrived -> deliver text silently
-                                            if not was_dedup_or_cached and not tool_end_sent:
-                                                await send_client_json(
-                                                    {"type": "tool_end", "name": fn_name, "direct_delivery": True}
-                                                )
-                                                tool_end_sent = True
-                                            await send_client_json(
-                                                {
-                                                    "type": "output_transcript",
-                                                    "text": agy_text,
-                                                    "source": "antigravity",
-                                                }
-                                            )
-                                            if user_buf:
-                                                await log_live("USER: " + "".join(user_buf).strip())
-                                                user_buf.clear()
-                                            await log_live(f"AGY (silent): {agy_text}")
-                                            await send_client_json(
-                                                {"type": "turn_complete", "source": "antigravity"}
-                                            )
-                                            delivered_directly = True
-                                            delivered_cache_keys[dedup_key] = time.monotonic()
-                                        else:
-                                            _LOGGER.warning(
-                                                "AGY TTS unavailable for voice %s; falling back to Gemini Live voice",
-                                                agy_voice,
-                                            )
+                                        tool_end_sent = True
+                                    await send_client_json(
+                                        {"type": "output_transcript", "text": agy_text, "source": "antigravity"}
+                                    )
+                                    if user_buf:
+                                        await log_live("USER: " + "".join(user_buf).strip())
+                                        user_buf.clear()
+                                    await log_live(f"AGY (silent): {agy_text}")
+                                    await send_client_json(
+                                        {"type": "turn_complete", "source": "antigravity"}
+                                    )
+                                    delivered_directly = True
+                                    delivered_cache_keys[dedup_key] = time.monotonic()
 
                             if not was_dedup_or_cached and not tool_end_sent:
                                 await send_client_json({"type": "tool_end", "name": fn_name})
@@ -1293,15 +1064,10 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                     speaker_muted = True
                                 elif speaker_mode == "unmuted":
                                     speaker_muted = False
-                                if speaker_muted:
-                                    agy_tts_cancel.set()
-                            elif mtype == "interrupt":
-                                agy_tts_cancel.set()
                             elif mtype == "text":
                                 txt = str(data.get("text") or "").strip()
                                 if txt:
                                     suppress_gemini_turns = 0
-                                    agy_tts_cancel.set()
                                     if speaker_mode == "auto":
                                         speaker_muted = True
                                     await gemini_ws.send_str(
@@ -1349,7 +1115,6 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                     )
                                 else:
                                     suppress_gemini_turns = 0
-                                    agy_tts_cancel.set()
                                     if speaker_mode == "auto":
                                         speaker_muted = True
                                     fname = str(data.get("filename") or "image.jpg")
@@ -1393,7 +1158,6 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                 ftext = str(data.get("text") or "")[:32000]
                                 if ftext:
                                     suppress_gemini_turns = 0
-                                    agy_tts_cancel.set()
                                     if speaker_mode == "auto":
                                         speaker_muted = True
                                     await gemini_ws.send_str(
@@ -1438,7 +1202,6 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                         "type": "ready",
                                         "model": model,
                                         "voice": voice,
-                                        "agy_voice": agy_voice,
                                     }
                                 )
                                 continue
