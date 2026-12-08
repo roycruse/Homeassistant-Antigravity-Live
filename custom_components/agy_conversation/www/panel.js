@@ -238,6 +238,7 @@ class AgyLivePanel extends HTMLElement {
     this._countdownTimer = null;
     this._expiresAt = 0;
     this._currentUrl = "";
+    this._narrow = false;
   }
 
   set hass(hass) {
@@ -245,6 +246,27 @@ class AgyLivePanel extends HTMLElement {
     if (!this._rendered) {
       this._render();
       this._rendered = true;
+    }
+    this._syncMenuButton();
+  }
+
+  set narrow(narrow) {
+    this._narrow = Boolean(narrow);
+    this._syncMenuButton();
+  }
+
+  _syncMenuButton() {
+    if (!this.shadowRoot) return;
+    const menuBtn = this.shadowRoot.getElementById("haMenuBtn");
+    if (menuBtn) {
+      menuBtn.hass = this._hass;
+      menuBtn.narrow = this._narrow;
+    }
+    const fallbackBtn = this.shadowRoot.getElementById("fallbackMenuBtn");
+    if (fallbackBtn) {
+      const hasNative = Boolean(customElements.get("ha-menu-button"));
+      const showFallback = !hasNative && (this._narrow || this._hass?.dockedSidebar === "always_hidden");
+      fallbackBtn.style.display = showFallback ? "inline-flex" : "none";
     }
   }
 
@@ -261,7 +283,49 @@ class AgyLivePanel extends HTMLElement {
           background: var(--primary-background-color, #111);
           color: var(--primary-text-color, #fff);
           font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif);
-          padding: 24px;
+          box-sizing: border-box;
+        }
+        .ha-toolbar {
+          position: sticky;
+          top: 0;
+          z-index: 4;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          height: var(--header-height, 56px);
+          padding: 0 16px 0 8px;
+          background: var(--app-header-background-color, var(--primary-background-color, #111));
+          color: var(--app-header-text-color, var(--primary-text-color, #fff));
+          border-bottom: 1px solid var(--divider-color, rgba(255,255,255,0.12));
+          box-sizing: border-box;
+        }
+        .ha-toolbar-title {
+          font-size: 20px;
+          font-weight: 500;
+          letter-spacing: 0.01em;
+          margin-left: 4px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .menu-fallback-btn {
+          display: none;
+          align-items: center;
+          justify-content: center;
+          width: 40px;
+          height: 40px;
+          padding: 0;
+          border-radius: 50%;
+          background: transparent;
+          color: inherit;
+          cursor: pointer;
+          border: none;
+        }
+        .menu-fallback-btn:hover {
+          background: rgba(255, 255, 255, 0.08);
+        }
+        .content {
+          padding: 20px 16px 28px;
           box-sizing: border-box;
         }
         .wrap {
@@ -413,10 +477,18 @@ class AgyLivePanel extends HTMLElement {
         .dev-name { font-weight: 600; font-size: 14px; }
         .dev-meta { font-size: 12px; color: var(--secondary-text-color, #aaa); margin-top: 2px; }
       </style>
+      <div class="ha-toolbar">
+        <ha-menu-button id="haMenuBtn"></ha-menu-button>
+        <button id="fallbackMenuBtn" class="menu-fallback-btn" aria-label="Open menu" title="Open menu">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+        </button>
+        <div class="ha-toolbar-title">Antigravity Live</div>
+      </div>
+      <div class="content">
       <div class="wrap">
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-            <h1 style="margin:0;">Antigravity Live</h1>
+            <h1 style="margin:0;font-size:20px;">System Health</h1>
             <button id="refreshStatusBtn" class="secondary" style="padding:8px 14px;font-size:13px;">Refresh Health</button>
           </div>
           <div id="statusGrid" class="status-grid">
@@ -458,8 +530,13 @@ class AgyLivePanel extends HTMLElement {
           <div id="devicesList"><p style="margin:0;">Loading paired devices...</p></div>
         </div>
       </div>
+      </div>
     `;
 
+    this.shadowRoot.getElementById("fallbackMenuBtn").addEventListener("click", () => {
+      this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
+    });
+    this._syncMenuButton();
     this.shadowRoot.getElementById("refreshStatusBtn").addEventListener("click", () => this._loadStatus());
     this.shadowRoot.getElementById("refreshDevicesBtn").addEventListener("click", () => this._loadDevices());
     this.shadowRoot.getElementById("copyCmdBtn").addEventListener("click", () => this._copyText(this._installCmd, "copyCmdBtn", "Copy Setup Command"));

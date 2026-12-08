@@ -594,6 +594,25 @@
       const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
       let typingSpinnerTimer = null;
       let typingSpinnerIdx = 0;
+      let typingHeadMaxH = 0;
+      let typingBubbleMaxH = 0;
+
+      function lockTypingHeights() {
+        if (!typingBubble) return;
+        const headEl = typingBubble.querySelector(".progress-head");
+        if (headEl) {
+          const h = headEl.offsetHeight;
+          if (h > typingHeadMaxH) {
+            typingHeadMaxH = h;
+            headEl.style.minHeight = `${typingHeadMaxH}px`;
+          }
+        }
+        const bh = typingBubble.offsetHeight;
+        if (bh > typingBubbleMaxH) {
+          typingBubbleMaxH = bh;
+          typingBubble.style.minHeight = `${typingBubbleMaxH}px`;
+        }
+      }
 
       function setTypingThought(text) {
         if (!typingBubble) return;
@@ -604,6 +623,7 @@
         void lineEl.offsetWidth;
         lineEl.classList.add("flash");
         requestAnimationFrame(() => {
+          lockTypingHeights();
           transcriptEl.scrollTop = transcriptEl.scrollHeight;
         });
       }
@@ -645,12 +665,15 @@
         });
         stepsEl.classList.add("has-steps");
         requestAnimationFrame(() => {
+          lockTypingHeights();
           transcriptEl.scrollTop = transcriptEl.scrollHeight;
         });
       }
 
       function showTypingBubble(initialText) {
         hideTypingBubble();
+        typingHeadMaxH = 0;
+        typingBubbleMaxH = 0;
         typingBubble = document.createElement("div");
         typingBubble.className = "msg typing";
         typingBubble.innerHTML =
@@ -674,11 +697,14 @@
         }, 90);
         if (initialText) setTypingThought(initialText);
         requestAnimationFrame(() => {
+          lockTypingHeights();
           transcriptEl.scrollTop = transcriptEl.scrollHeight;
         });
       }
 
       function hideTypingBubble() {
+        typingHeadMaxH = 0;
+        typingBubbleMaxH = 0;
         if (typingSpinnerTimer) {
           clearInterval(typingSpinnerTimer);
           typingSpinnerTimer = null;
@@ -1197,7 +1223,9 @@
               setStatus(txt, "tool", "tool", "Working");
               showToolBanner(txt);
               activeToolsCount++;
-              appendTranscript("tool", "⚙️ " + txt);
+              if (msg.name !== "ask_antigravity") {
+                appendTranscript("tool", "⚙️ " + txt);
+              }
               if (!typingBubble) {
                 showTypingBubble(txt);
               } else {

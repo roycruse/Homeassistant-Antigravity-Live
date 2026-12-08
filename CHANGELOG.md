@@ -5,6 +5,14 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.4] - 2026-12-08
+
+### Fixed
+- **Thinking Bubble Polish (`www/index.html`):**
+  - Removed the redundant `"⚙️ Asking Antigravity..."` pill from the transcript when `ask_antigravity` runs (the live thinking bubble already shows Antigravity's status), while keeping tool pills for all other HA tools (`get_ha_states`, `get_recent_activity`, `call_ha_service`).
+  - Added high-water-mark height locking (`lockTypingHeights`) on the thinking bubble and live activity header so the bubble smoothly expands when multi-line updates arrive and never shrinks or bounces back down until the final reply replaces it.
+- **Narrow-Screen Sidebar Menu Button (`www/panel.js`):** Added a native Home Assistant top toolbar with `<ha-menu-button>` (wired to `hass` and `narrow`, plus a `hass-toggle-menu` fallback button) so the sidebar can be expanded cleanly on phones and narrow viewports.
+
 ## [1.4.3] - 2026-12-08
 
 ### Added
