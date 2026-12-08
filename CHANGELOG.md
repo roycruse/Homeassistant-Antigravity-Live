@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.7] - 2026-12-08
+
+### Changed
+- **Clean Two-Responder Chat Bubbles (`www/index.html`):** Simplified AI speech bubbles to **Gemini Live** (violet-indigo bubble + Gemini sparkle avatar, including turns where Gemini calls HA tools directly) vs **Antigravity** (emerald-teal bubble + Antigravity avatar for `ask_antigravity` turns).
+
 ## [1.4.6] - 2026-12-08
 
 ### Added

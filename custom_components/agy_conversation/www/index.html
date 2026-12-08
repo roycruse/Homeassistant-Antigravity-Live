@@ -161,11 +161,6 @@
       border: 1px solid rgba(52, 211, 153, 0.55);
       color: #a7f3d0;
     }
-    .msg-avatar.ha {
-      background: linear-gradient(135deg, rgba(24, 188, 242, 0.28), rgba(56, 189, 248, 0.35));
-      border: 1px solid rgba(56, 189, 248, 0.55);
-      color: #bae6fd;
-    }
     .msg-row .msg.ai {
       max-width: 100%;
       border-bottom-left-radius: 5px;
@@ -178,10 +173,6 @@
       background: rgba(16, 185, 129, 0.14);
       border: 1px solid rgba(52, 211, 153, 0.36);
     }
-    .msg.ai.ha {
-      background: rgba(24, 188, 242, 0.13);
-      border: 1px solid rgba(56, 189, 248, 0.34);
-    }
     .msg-sender {
       font-size: 10.5px;
       font-weight: 700;
@@ -192,7 +183,6 @@
     }
     .msg.ai.gemini .msg-sender { color: #c4b5fd; }
     .msg.ai.antigravity .msg-sender { color: #6ee7b7; }
-    .msg.ai.ha .msg-sender { color: #7dd3fc; }
     .msg-body { white-space: pre-wrap; word-wrap: break-word; }
     .msg.tool {
       align-self: center; font-size: 12px; color: var(--amber);
@@ -602,10 +592,6 @@
           label: "Antigravity",
           svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3L4.5 20h3.3l1.7-4h5l1.7 4h3.3L12 3z"/><path d="M9.6 13h4.8"/><circle cx="12" cy="8.5" r="1" fill="currentColor" stroke="none"/></svg>',
         },
-        ha: {
-          label: "Home Assistant",
-          svg: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3L3 11h2.5v9h13v-9H21L12 3zm0 4.2l4.5 4V18h-2.8v-3.8h-3.4V18H7.5v-6.8l4.5-4z"/></svg>',
-        },
       };
 
       function getToken() { return localStorage.getItem("agy_live_token") || ""; }
@@ -790,7 +776,7 @@
         hideTypingBubble();
         typingHeadMaxH = 0;
         typingBubbleMaxH = 0;
-        const src = SENDER_META[source] ? source : (currentTurnSource === "ha" ? "ha" : "antigravity");
+        const src = SENDER_META[source] ? source : (currentTurnSource === "antigravity" ? "antigravity" : "gemini");
         const meta = SENDER_META[src];
         typingBubble = document.createElement("div");
         typingBubble.className = `msg-row typing-row ${src}`;
@@ -1465,9 +1451,9 @@
                 ask_antigravity: "Asking Antigravity...",
               };
               const txt = labelMap[msg.name] || `Running ${msg.name}...`;
-              const toolSource = msg.name === "ask_antigravity" ? "antigravity" : "ha";
-              if (toolSource === "antigravity" || currentTurnSource !== "antigravity") {
-                currentTurnSource = toolSource;
+              const toolSource = msg.name === "ask_antigravity" ? "antigravity" : "gemini";
+              if (toolSource === "antigravity") {
+                currentTurnSource = "antigravity";
               }
               currentAiBubble = null;
               currentAiBody = null;
