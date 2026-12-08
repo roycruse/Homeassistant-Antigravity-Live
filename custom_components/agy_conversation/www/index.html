@@ -138,62 +138,110 @@
     .msg.typing {
       align-self: flex-start;
       flex: 0 0 auto;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.10);
-      display: inline-flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 11px 16px;
-      min-height: 58px;
-      max-width: 88%;
-      margin-bottom: 6px;
-    }
-    .typing-dots {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      flex: 0 0 auto;
-      padding-top: 6px;
-    }
-    .typing-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--muted);
-      animation: typingBounce 1.2s infinite ease-in-out;
-    }
-    .typing-dot:nth-child(2) { animation-delay: 0.2s; }
-    .typing-dot:nth-child(3) { animation-delay: 0.4s; }
-    .typing-thought-wrap {
-      overflow: hidden;
-      height: 58px;
-      min-height: 58px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.18);
       display: flex;
       flex-direction: column;
-      justify-content: flex-end;
-      gap: 2px;
+      gap: 6px;
+      padding: 10px 14px;
+      width: min(92%, 440px);
+      max-width: 92%;
+      margin-bottom: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .progress-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12.5px;
+      line-height: 17px;
+      color: #cbd5e1;
       min-width: 0;
     }
-    .typing-thought {
-      font-size: 12.5px;
-      line-height: 18px;
-      color: var(--muted);
+    .progress-spinner {
+      flex: 0 0 auto;
+      color: #94a3b8;
+      font-weight: 600;
+      width: 12px;
+      text-align: center;
+    }
+    .progress-head-body {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .progress-counter {
+      color: #94a3b8;
+      margin-right: 4px;
       white-space: nowrap;
+    }
+    .progress-live-line {
+      color: #f1f5f9;
+      transition: opacity 0.12s ease;
+    }
+    .progress-live-line.flash {
+      animation: liveFlash 0.2s ease-out;
+    }
+    .progress-steps {
+      display: none;
+      flex-direction: column;
+      gap: 3px;
+      padding-left: 10px;
+      max-height: 185px;
+      overflow-y: auto;
+    }
+    .progress-steps.has-steps {
+      display: flex;
+    }
+    .progress-step {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      font-size: 12.5px;
+      line-height: 17px;
+      min-width: 0;
+    }
+    .progress-branch {
+      flex: 0 0 12px;
+      color: #64748b;
+      user-select: none;
+    }
+    .progress-icon {
+      flex: 0 0 12px;
+      text-align: center;
+      font-weight: 700;
+    }
+    .progress-title {
+      flex: 1 1 auto;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
-      opacity: 0.45;
-      transition: opacity 0.3s ease;
-      animation: thoughtSlideIn 0.35s ease-out;
+      white-space: nowrap;
     }
-    .typing-thought:nth-last-child(2) { opacity: 0.72; }
-    .typing-thought:last-child { opacity: 1; color: var(--text); }
-    @keyframes thoughtSlideIn {
-      from { opacity: 0; transform: translateY(8px); }
-      to { opacity: 1; transform: translateY(0); }
+    .progress-step.done .progress-icon { color: #4ade80; }
+    .progress-step.done .progress-title { color: #7c8ba1; }
+    .progress-step.in_progress .progress-icon {
+      color: #facc15;
+      animation: stepPulse 1.1s infinite ease-in-out;
     }
-    @keyframes typingBounce {
-      0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
-      40% { transform: translateY(-5px); opacity: 1; }
+    .progress-step.in_progress .progress-title { color: #fde047; font-weight: 600; }
+    .progress-step.pending .progress-icon { color: #94a3b8; }
+    .progress-step.pending .progress-title { color: #e2e8f0; }
+    .progress-step.failed .progress-icon { color: #f87171; }
+    .progress-step.failed .progress-title { color: #fca5a5; }
+    .progress-step.skipped .progress-icon { color: #64748b; }
+    .progress-step.skipped .progress-title { color: #64748b; text-decoration: line-through; }
+    @keyframes liveFlash {
+      from { opacity: 0.35; }
+      to { opacity: 1; }
+    }
+    @keyframes stepPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
     }
 
     .controls {
@@ -543,17 +591,59 @@
         if (document.visibilityState === "visible" && isConnected) acquireWakeLock();
       });
 
+      const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+      let typingSpinnerTimer = null;
+      let typingSpinnerIdx = 0;
+
       function setTypingThought(text) {
         if (!typingBubble) return;
-        const wrap = typingBubble.querySelector(".typing-thought-wrap");
-        if (!wrap) return;
-        const span = document.createElement("span");
-        span.className = "typing-thought";
-        span.textContent = text;
-        wrap.appendChild(span);
-        while (wrap.children.length > 3) {
-          wrap.removeChild(wrap.firstChild);
-        }
+        const lineEl = typingBubble.querySelector(".progress-live-line");
+        if (!lineEl) return;
+        lineEl.textContent = text;
+        lineEl.classList.remove("flash");
+        void lineEl.offsetWidth;
+        lineEl.classList.add("flash");
+        requestAnimationFrame(() => {
+          transcriptEl.scrollTop = transcriptEl.scrollHeight;
+        });
+      }
+
+      function setTypingSteps(steps) {
+        if (!typingBubble || !Array.isArray(steps) || steps.length === 0) return;
+        const stepsEl = typingBubble.querySelector(".progress-steps");
+        const counterEl = typingBubble.querySelector(".progress-counter");
+        if (!stepsEl || !counterEl) return;
+
+        const doneCount = steps.filter((s) => s.status === "done").length;
+        counterEl.textContent = `${doneCount}/${steps.length} steps ·`;
+
+        const iconMap = {
+          done: "✓",
+          in_progress: "●",
+          pending: "○",
+          failed: "✕",
+          skipped: "–",
+        };
+        stepsEl.innerHTML = "";
+        steps.forEach((step, idx) => {
+          const st = step.status || "pending";
+          const row = document.createElement("div");
+          row.className = `progress-step ${st}`;
+          const branch = document.createElement("span");
+          branch.className = "progress-branch";
+          branch.textContent = idx === 0 ? "└" : "";
+          const icon = document.createElement("span");
+          icon.className = "progress-icon";
+          icon.textContent = iconMap[st] || "○";
+          const title = document.createElement("span");
+          title.className = "progress-title";
+          title.textContent = step.title || "";
+          row.appendChild(branch);
+          row.appendChild(icon);
+          row.appendChild(title);
+          stepsEl.appendChild(row);
+        });
+        stepsEl.classList.add("has-steps");
         requestAnimationFrame(() => {
           transcriptEl.scrollTop = transcriptEl.scrollHeight;
         });
@@ -564,9 +654,24 @@
         typingBubble = document.createElement("div");
         typingBubble.className = "msg typing";
         typingBubble.innerHTML =
-          '<span class="typing-dots"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>' +
-          '<span class="typing-thought-wrap"></span>';
+          '<div class="progress-head">' +
+            '<span class="progress-spinner">⠋</span>' +
+            '<span class="progress-head-body">' +
+              '<span class="progress-counter"></span>' +
+              '<span class="progress-live-line">Working...</span>' +
+            '</span>' +
+          '</div>' +
+          '<div class="progress-steps"></div>';
         transcriptEl.appendChild(typingBubble);
+        typingSpinnerIdx = 0;
+        typingSpinnerTimer = setInterval(() => {
+          if (!typingBubble) return;
+          const sp = typingBubble.querySelector(".progress-spinner");
+          if (sp) {
+            typingSpinnerIdx = (typingSpinnerIdx + 1) % SPINNER_FRAMES.length;
+            sp.textContent = SPINNER_FRAMES[typingSpinnerIdx];
+          }
+        }, 90);
         if (initialText) setTypingThought(initialText);
         requestAnimationFrame(() => {
           transcriptEl.scrollTop = transcriptEl.scrollHeight;
@@ -574,6 +679,10 @@
       }
 
       function hideTypingBubble() {
+        if (typingSpinnerTimer) {
+          clearInterval(typingSpinnerTimer);
+          typingSpinnerTimer = null;
+        }
         if (typingBubble) {
           typingBubble.remove();
           typingBubble = null;
@@ -1100,6 +1209,11 @@
               } else {
                 setTypingThought(msg.text);
               }
+            } else if (msg.type === "tool_steps") {
+              if (!typingBubble) {
+                showTypingBubble("Working...");
+              }
+              setTypingSteps(msg.steps);
             } else if (msg.type === "tool_end") {
               activeToolsCount = Math.max(0, activeToolsCount - 1);
               if (activeToolsCount === 0) {
@@ -1143,6 +1257,7 @@
       function cleanupCall() {
         isConnected = false;
         isMuted = false;
+        hideTypingBubble();
         hideToolBanner();
         stopCamera();
         stopPlayback();

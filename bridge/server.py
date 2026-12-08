@@ -287,6 +287,44 @@ def run_agy_turn(
         }
 
 
+def _extract_update_steps(su: dict[str, Any]) -> list[dict[str, str]] | None:
+    """Extract normalized checklist steps from an agy update_steps tool call."""
+    tool_info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
+    tool_name = str(su.get("tool_name") or tool_info.get("name") or "").strip()
+    if tool_name != "update_steps":
+        return None
+    params = tool_info.get("parameters") if isinstance(tool_info.get("parameters"), dict) else {}
+    raw_steps = params.get("steps")
+    if not isinstance(raw_steps, list):
+        return None
+    out: list[dict[str, str]] = []
+    valid_statuses = {"pending", "in_progress", "done", "skipped", "failed"}
+    for item in raw_steps[:12]:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        if not title:
+            continue
+        status = str(item.get("status") or "pending").strip().lower()
+        if status not in valid_statuses:
+            status = "pending"
+        out.append({"title": title[:100], "status": status})
+    return out or None
+
+
+def _clean_live_line(text: str, max_len: int = 110) -> str:
+    """Clean a single live progress line for the rapidly-updating header."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"[*_`#]+", "", text)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    latest = re.sub(r"\s{2,}", " ", lines[-1]).strip()
+    if len(latest) > max_len:
+        latest = latest[: max_len - 3].rstrip() + "..."
+    return latest
+
+
 def _describe_step_update(su: dict[str, Any]) -> str | None:
     """Turn an agy stream-json step_update into a concise, real human-readable status line."""
     step_type = str(su.get("step_type") or "").strip()
@@ -301,14 +339,13 @@ def _describe_step_update(su: dict[str, Any]) -> str | None:
     for key in ("thinking", "thought", "thinking_delta", "thought_delta"):
         val = su.get(key)
         if isinstance(val, str) and val.strip():
-            first_line = val.strip().splitlines()[0].strip()
-            if len(first_line) > 84:
-                first_line = first_line[:81].rstrip() + "..."
-            return first_line
+            return _clean_live_line(val, max_len=110) or None
     # Check for tool metadata (nested in tool_info.parameters or top-level)
     tool_info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
     params = tool_info.get("parameters") if isinstance(tool_info.get("parameters"), dict) else {}
     tool_name = str(su.get("tool_name") or tool_info.get("name") or step_type).strip()
+    if tool_name == "update_steps":
+        return None
     summary = str(
         params.get("toolSummary")
         or su.get("tool_summary")
@@ -316,7 +353,7 @@ def _describe_step_update(su: dict[str, Any]) -> str | None:
         or ""
     ).strip()
     if summary:
-        return summary[:84]
+        return summary[:96]
     path = str(
         params.get("Path")
         or params.get("AbsolutePath")
@@ -329,11 +366,11 @@ def _describe_step_update(su: dict[str, Any]) -> str | None:
     if path:
         base = os.path.basename(path) or path
         if "read" in tool_name or "view" in tool_name:
-            return f"Reading {base}..."
+            return f"Reading {base}"
         if "edit" in tool_name or "replace" in tool_name or "write" in tool_name:
-            return f"Updating {base}..."
+            return f"Updating {base}"
         if "list" in tool_name:
-            return f"Listing {base}..."
+            return f"Listing {base}"
         return f"{tool_name}: {base}"
     cmd = str(
         params.get("CommandLine")
@@ -342,11 +379,11 @@ def _describe_step_update(su: dict[str, Any]) -> str | None:
         or ""
     ).strip()
     if cmd:
-        short_cmd = cmd.splitlines()[0][:64]
+        short_cmd = cmd.splitlines()[0][:72]
         return f"Running: {short_cmd}"
     query = str(params.get("Query") or params.get("Pattern") or "").strip()
     if query:
-        return f"Searching: {query[:64]}"
+        return f"Searching: {query[:72]}"
     pretty = tool_name.replace("_", " ").strip().capitalize()
     return f"{pretty}..." if pretty else None
 
@@ -458,7 +495,31 @@ def run_agy_turn_stream(
 
         parsed_result: dict[str, Any] | None = None
         last_emitted_text = ""
-        seen_step_keys: set[tuple[Any, str]] = set()
+        last_steps_sig = ""
+        has_explicit_steps = False
+        auto_steps: list[dict[str, str]] = []
+        auto_step_idx_map: dict[Any, int] = {}
+        agent_text_buf: dict[Any, str] = {}
+        last_delta_emit = 0.0
+
+        def emit_thought(text: str) -> None:
+            nonlocal last_emitted_text
+            clean = text.strip()
+            if not clean or clean == last_emitted_text:
+                return
+            last_emitted_text = clean
+            emit({"type": "thought", "text": clean})
+
+        def emit_steps(steps_list: list[dict[str, str]]) -> None:
+            nonlocal last_steps_sig
+            if not steps_list:
+                return
+            sig = json.dumps(steps_list, sort_keys=True)
+            if sig == last_steps_sig:
+                return
+            last_steps_sig = sig
+            emit({"type": "steps", "steps": steps_list})
+
         try:
             assert proc.stdout is not None
             for raw_line in proc.stdout:
@@ -474,17 +535,83 @@ def run_agy_turn_stream(
                     continue
                 ev_type = ev.get("event")
                 if ev_type == "init":
-                    emit({"type": "thought", "text": "Antigravity session ready"})
+                    emit_thought("Antigravity session ready")
                 elif ev_type == "step_update":
                     su = ev.get("step_update") or {}
-                    desc = _describe_step_update(su)
+                    step_type = str(su.get("step_type") or "").strip()
+                    st_state = str(su.get("state") or "").strip().upper()
                     step_idx = su.get("step_index")
-                    if desc and (step_idx, desc) not in seen_step_keys and desc != last_emitted_text:
-                        seen_step_keys.add((step_idx, desc))
-                        last_emitted_text = desc
-                        emit({"type": "thought", "text": desc})
+
+                    # 1. Explicit update_steps checklist from Antigravity
+                    explicit = _extract_update_steps(su)
+                    if explicit:
+                        has_explicit_steps = True
+                        emit_steps(explicit)
+                        active_step = next(
+                            (s["title"] for s in explicit if s["status"] == "in_progress"),
+                            None,
+                        )
+                        if active_step:
+                            emit_thought(active_step)
+                        continue
+
+                    # 2. Tool calls: flash live header + auto-tick checklist when update_steps isn't used
+                    if step_type == "tool":
+                        desc = _describe_step_update(su)
+                        if st_state == "ACTIVE":
+                            if desc:
+                                emit_thought(desc)
+                                if not has_explicit_steps and step_idx not in auto_step_idx_map:
+                                    auto_step_idx_map[step_idx] = len(auto_steps)
+                                    auto_steps.append(
+                                        {"title": desc.rstrip("."), "status": "in_progress"}
+                                    )
+                                    emit_steps(auto_steps)
+                        elif st_state in ("DONE", "COMPLETED", "ERROR", "FAILED"):
+                            if not has_explicit_steps and step_idx in auto_step_idx_map:
+                                idx = auto_step_idx_map[step_idx]
+                                auto_steps[idx]["status"] = (
+                                    "failed" if st_state in ("ERROR", "FAILED") else "done"
+                                )
+                                emit_steps(auto_steps)
+                        continue
+
+                    # 3. Streaming agent text_delta narration -> rapidly updating live header
+                    if step_type == "agent_response":
+                        delta = su.get("text_delta")
+                        if isinstance(delta, str) and delta:
+                            buf = agent_text_buf.get(step_idx, "") + delta
+                            agent_text_buf[step_idx] = buf
+                            now_m = time.monotonic()
+                            if (
+                                st_state == "DONE"
+                                or "\n" in delta
+                                or (now_m - last_delta_emit) >= 0.25
+                            ):
+                                live_line = _clean_live_line(buf, max_len=110)
+                                if live_line:
+                                    last_delta_emit = now_m
+                                    emit_thought(live_line)
+                        else:
+                            desc = _describe_step_update(su)
+                            if desc:
+                                emit_thought(desc)
+                        continue
+
+                    # 4. Any other step_update (e.g. thinking)
+                    desc = _describe_step_update(su)
+                    if desc:
+                        emit_thought(desc)
                 elif ev_type == "result":
                     parsed_result = ev.get("result") or ev
+                    if not has_explicit_steps and auto_steps:
+                        changed = False
+                        for item in auto_steps:
+                            if item["status"] == "in_progress":
+                                item["status"] = "done"
+                                changed = True
+                        if changed:
+                            emit_steps(auto_steps)
             proc.wait(timeout=10)
             stderr_thread.join(timeout=2)
         except subprocess.TimeoutExpired:

@@ -457,6 +457,7 @@ async def _execute_tool(
     bridge_url: str,
     bridge_token: str,
     on_thought: Any = None,
+    on_steps: Any = None,
 ) -> dict[str, Any]:
     """Execute one Gemini Live function call."""
     if name == "get_ha_states":
@@ -569,6 +570,8 @@ async def _execute_tool(
                     continue
                 if ev.get("type") == "thought" and ev.get("text") and on_thought:
                     await on_thought(str(ev["text"]))
+                elif ev.get("type") == "steps" and isinstance(ev.get("steps"), list) and on_steps:
+                    await on_steps(ev["steps"])
                 elif ev.get("type") == "result":
                     final_data = ev
             if not final_data:
@@ -877,6 +880,11 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                         {"type": "tool_thought", "name": fn_name, "text": thought_text}
                                     )
 
+                                async def _emit_steps(steps_list: list[dict[str, Any]]) -> None:
+                                    await send_client_json(
+                                        {"type": "tool_steps", "name": fn_name, "steps": steps_list}
+                                    )
+
                                 try:
                                     res = await _execute_tool(
                                         hass,
@@ -885,6 +893,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                         bridge_url,
                                         expected_token,
                                         on_thought=_emit_thought,
+                                        on_steps=_emit_steps,
                                     )
                                     if isinstance(res, dict) and res.get("error"):
                                         await log_live(

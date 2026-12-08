@@ -5,6 +5,14 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.3] - 2026-12-08
+
+### Added
+- **Terminal-Style Live Progress Checklist & Activity Feed in Thinking Bubble:**
+  - Updated `bridge/server.py` (`/chat_stream`) to emit structured `{"type": "steps", "steps": [...]}` events from Antigravity's `update_steps` checklist (or automatically build and tick off a live tool-step checklist on shorter tasks) alongside rapidly-updating live `thought` status lines from active tool calls and streaming `text_delta` narration.
+  - Updated `live.py` to relay `tool_steps` events over the WebSocket alongside `tool_thought`.
+  - Redesigned the pending thinking bubble in `www/index.html` to match Antigravity CLI's live task display: an animated braille spinner + `X/Y steps ·` counter + rapidly-updating 1–2 line live status header at the top, with a live checklist underneath (`✓` green completed, `●` pulsing amber active, `○` pending, `✕` failed).
+
 ## [1.4.2] - 2026-12-08
 
 ### Fixed
