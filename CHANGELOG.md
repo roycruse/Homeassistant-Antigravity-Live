@@ -5,6 +5,22 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.6.0] - 2026-12-08
+
+### Added
+- **Dual Distinct Voices for Gemini Live & Antigravity (`live.py`, `www/index.html`):**
+  - Added a second voice selector in Settings (**Gemini Live Voice**, default `Aoede`, and **Antigravity Voice**, default `Charon`, both offering all 30 Gemini voices).
+  - When Antigravity answers via `ask_antigravity` with a distinct voice selected, `live.py` streams 24 kHz 16-bit PCM audio directly from Gemini TTS SSE (`gemini-3.8-flash-lite-tts` with automatic fallback to `gemini-3.1-flash-tts-preview` and `gemini-2.5-flash-preview-tts`, respecting your chosen language/accent) in ~0.5 s time-to-first-audio, while silently syncing the reply into Gemini Live's conversation context without double-speaking.
+  - Raised the browser PCM ring buffer capacity to 120 seconds so long Antigravity explanations never wrap around during fast streaming.
+- **Top-Right Smart Speaker Mute Button with Auto Mode (`live.py`, `www/index.html`):**
+  - Added a speaker mute toggle button in the top-right header next to Settings (also configurable under **Speaker Output** in Settings) supporting three modes:
+    - **Auto Mode (default):** Automatically mutes voice playback and chimes whenever you type a text message or upload a file/image (instant silent text-only reply), and automatically re-enables speaker audio whenever you speak a question — mirrored server-side to eliminate round-trip race conditions.
+    - **Locked Muted:** Stays silent even when you speak, immediately stopping any active playback and skipping TTS generation.
+    - **Locked Unmuted:** Always reads replies aloud, even when you type.
+
+### Improved
+- **Clear Microphone Mute Button (`www/index.html`):** Replaced the ambiguous speaker emoji (`🔇 Mute`) on the bottom call bar with crisp inline SVG microphone / slashed-microphone icons and explicit **`Mute Mic`** / **`Mic Off`** labels so microphone mute is immediately distinct from speaker playback mute.
+
 ## [1.5.0] - 2026-12-08
 
 ### Added

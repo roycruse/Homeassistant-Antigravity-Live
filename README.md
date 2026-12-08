@@ -15,7 +15,8 @@ Ask quick smart-home questions (*"Who's home?"*, *"Turn on the living room light
 
 ## Features
 
-- **Real-Time Native Audio (No Whisper / Piper Needed):** Streams 16 kHz PCM microphone audio and 24 kHz PCM responses directly over WebSocket with Gemini Live — natural pacing, 30 voices, and selectable languages/accents (`en-GB`, `en-US`, `en-AU`, `de-DE`, `fr-FR`, `es-ES`, `it-IT`, `ja-JP`, or auto-detect).
+- **Real-Time Native Audio & Dual Distinct Voices (No Whisper / Piper Needed):** Streams 16 kHz PCM microphone audio and 24 kHz PCM responses directly over WebSocket with Gemini Live — natural pacing, 30 voices, selectable languages/accents (`en-GB`, `en-US`, `en-AU`, `de-DE`, `fr-FR`, `es-ES`, `it-IT`, `ja-JP`, or auto-detect), and independent **Gemini Live Voice** + **Antigravity Voice** selectors (streaming Antigravity replies directly via Gemini TTS so you can immediately hear which agent is speaking).
+- **Smart Auto Speaker Mute & Clear Mic Mute:** Top-right speaker button defaults to **Auto Mode** (automatically silences voice playback when you type a question and re-enables audio when you speak), with one-tap locked **Muted** / **Always On** overrides — plus an unmistakable SVG **Mute Mic** / **Mic Off** control on the call bar.
 - **4 Live Tools Built In:**
   - `get_ha_states` — Instant live Home Assistant entity lookup (with smart presence fallback).
   - `get_recent_activity` — Fast read-only SQLite recorder queries with exact state-transition timestamps (ignores HA-restart duplicates).

@@ -60,6 +60,14 @@ ALLOWED_VOICES = {
     "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
 }
 DEFAULT_VOICE = "Aoede"
+DEFAULT_AGY_VOICE = "Charon"
+AGY_TTS_MODELS = (
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.1-flash-tts-preview",
+    "gemini-2.5-flash-preview-tts",
+)
+GEMINI_REST_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+ALLOWED_SPEAKER_MODES = {"auto", "muted", "unmuted"}
 
 ALLOWED_LANGUAGES: dict[str, str] = {
     "en-GB": "British English (natural Southern England UK accent and vocabulary)",
@@ -596,6 +604,141 @@ async def _execute_tool(
     return {"error": f"Unknown tool: {name}"}
 
 
+def _clean_text_for_tts(text: str) -> str:
+    """Strip markdown syntax so Gemini TTS speaks Antigravity replies naturally."""
+    cleaned = re.sub(r"```[\s\S]*?```", " ", text)
+    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"[*_~#]+", "", cleaned)
+    cleaned = re.sub(r"(?m)^\s*[-•]\s+", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:2800]
+
+
+def _strip_wav_header_if_present(raw: bytes) -> bytes:
+    """Return raw 16-bit PCM bytes, stripping any RIFF/WAV header if present."""
+    if len(raw) >= 44 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
+        idx = raw.find(b"data")
+        if idx != -1 and idx + 8 <= len(raw):
+            return raw[idx + 8 :]
+    return raw
+
+
+async def _stream_agy_tts(
+    hass: HomeAssistant,
+    api_key: str,
+    text: str,
+    voice_name: str,
+    lang: str,
+    on_audio_chunk: Any,
+    cancel_event: asyncio.Event,
+) -> bool:
+    """Stream 24 kHz 16-bit mono PCM audio for Antigravity via Gemini TTS SSE."""
+    spoken_text = _clean_text_for_tts(text)
+    if not spoken_text:
+        return False
+
+    speech_cfg: dict[str, Any] = {
+        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}
+    }
+    if lang and lang != "auto":
+        speech_cfg["languageCode"] = lang
+
+    payload = {
+        "contents": [{"parts": [{"text": spoken_text}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": speech_cfg,
+        },
+    }
+    session = async_get_clientsession(hass)
+
+    for tts_model in AGY_TTS_MODELS:
+        if cancel_event.is_set():
+            return False
+        url = f"{GEMINI_REST_MODELS_URL}/{tts_model}:streamGenerateContent?alt=sse&key={api_key}"
+        emitted_any = False
+        try:
+            async with session.post(
+                url,
+                json=payload,
+                timeout=aiohttp.ClientTimeout(total=45, sock_read=15),
+            ) as resp:
+                if resp.status != 200:
+                    body = await resp.text()
+                    _LOGGER.warning(
+                        "AGY TTS model %s returned HTTP %s: %s",
+                        tts_model,
+                        resp.status,
+                        body[:200],
+                    )
+                    continue
+
+                buf = ""
+                async for raw_chunk in resp.content.iter_any():
+                    if cancel_event.is_set():
+                        return emitted_any
+                    buf += raw_chunk.decode("utf-8", errors="replace")
+                    while "\n" in buf:
+                        line, buf = buf.split("\n", 1)
+                        line = line.strip()
+                        if not line.startswith("data:"):
+                            continue
+                        json_str = line[5:].strip()
+                        if not json_str:
+                            continue
+                        try:
+                            obj = json.loads(json_str)
+                        except json.JSONDecodeError:
+                            continue
+                        for cand in obj.get("candidates") or []:
+                            parts = (cand.get("content") or {}).get("parts") or []
+                            for part in parts:
+                                inline = part.get("inlineData") or {}
+                                b64_data = inline.get("data")
+                                if not b64_data:
+                                    continue
+                                pcm = _strip_wav_header_if_present(
+                                    base64.b64decode(b64_data)
+                                )
+                                if not pcm:
+                                    continue
+                                if cancel_event.is_set():
+                                    return emitted_any
+                                await on_audio_chunk(pcm)
+                                emitted_any = True
+
+                # Process any final buffered SSE line
+                tail = buf.strip()
+                if tail.startswith("data:") and not cancel_event.is_set():
+                    try:
+                        obj = json.loads(tail[5:].strip())
+                        for cand in obj.get("candidates") or []:
+                            for part in (cand.get("content") or {}).get("parts") or []:
+                                b64_data = (part.get("inlineData") or {}).get("data")
+                                if b64_data:
+                                    pcm = _strip_wav_header_if_present(
+                                        base64.b64decode(b64_data)
+                                    )
+                                    if pcm:
+                                        await on_audio_chunk(pcm)
+                                        emitted_any = True
+                    except json.JSONDecodeError:
+                        pass
+
+                if emitted_any:
+                    return True
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("AGY TTS model %s failed: %s", tts_model, err)
+            if emitted_any:
+                return True
+            continue
+
+    return False
+
+
 class AgyLivePageView(HomeAssistantView):
     """Serve the Home Assistant Antigravity Live mobile-first PWA page."""
 
@@ -744,9 +887,18 @@ class AgyLiveWebSocketView(HomeAssistantView):
         if voice not in ALLOWED_VOICES:
             voice = DEFAULT_VOICE
 
+        agy_voice = request.query.get("agy_voice", DEFAULT_AGY_VOICE)
+        if agy_voice not in ALLOWED_VOICES:
+            agy_voice = DEFAULT_AGY_VOICE
+
         lang = request.query.get("lang", DEFAULT_LANGUAGE)
         if lang not in ALLOWED_LANGUAGES:
             lang = DEFAULT_LANGUAGE
+
+        speaker_mode = request.query.get("speaker_mode", "auto")
+        if speaker_mode not in ALLOWED_SPEAKER_MODES:
+            speaker_mode = "auto"
+        speaker_muted = speaker_mode == "muted" or request.query.get("speaker_muted") == "1"
 
         client_ws = web.WebSocketResponse(heartbeat=25.0, max_msg_size=4 * 1024 * 1024)
         await client_ws.prepare(request)
@@ -837,20 +989,29 @@ class AgyLiveWebSocketView(HomeAssistantView):
                 }
                 await gemini_ws.send_str(json.dumps(setup_msg))
                 await log_live(
-                    f"SESSION_START model={model} voice={voice} lang={speech_cfg.get('languageCode', 'auto')} direct={int(direct_mode)}"
+                    f"SESSION_START model={model} voice={voice} agy_voice={agy_voice} "
+                    f"lang={speech_cfg.get('languageCode', 'auto')} direct={int(direct_mode)} "
+                    f"speaker_mode={speaker_mode}"
                 )
 
                 in_flight_calls: dict[str, asyncio.Future[Any]] = {}
                 recent_calls: dict[str, tuple[float, Any]] = {}
-                pending_tool_responses: list[dict[str, Any]] = []
+                delivered_cache_keys: dict[str, float] = {}
+                pending_tool_responses: list[tuple[dict[str, Any], bool]] = []
                 in_flight_batches = 0
                 flush_task: asyncio.Task[Any] | None = None
+                suppress_gemini_turns = 0
+                agy_tts_cancel = asyncio.Event()
 
                 async def _delayed_flush() -> None:
+                    nonlocal suppress_gemini_turns
                     await asyncio.sleep(0.35)
                     if in_flight_batches == 0 and pending_tool_responses and not gemini_ws.closed:
-                        batch_to_send = list(pending_tool_responses)
+                        items = list(pending_tool_responses)
                         pending_tool_responses.clear()
+                        batch_to_send = [item[0] for item in items]
+                        if items and all(item[1] for item in items):
+                            suppress_gemini_turns += 1
                         await gemini_ws.send_str(
                             json.dumps({"toolResponse": {"functionResponses": batch_to_send}})
                         )
@@ -866,16 +1027,22 @@ class AgyLiveWebSocketView(HomeAssistantView):
                         for k in list(recent_calls.keys()):
                             if (now_mono - recent_calls[k][0]) > 5.0:
                                 recent_calls.pop(k, None)
+                        for k in list(delivered_cache_keys.keys()):
+                            if (now_mono - delivered_cache_keys[k]) > 5.0:
+                                delivered_cache_keys.pop(k, None)
 
                         for fc in function_calls:
                             fn_id = str(fc.get("id") or "")
                             fn_name = str(fc.get("name") or "")
                             fn_args = fc.get("args") or {}
                             dedup_key = f"{fn_name}:{json.dumps(fn_args, sort_keys=True)}"
+                            was_dedup_or_cached = False
+                            tool_end_sent = False
 
                             existing_fut = in_flight_calls.get(dedup_key)
                             cached = recent_calls.get(dedup_key)
                             if existing_fut is not None and not existing_fut.done():
+                                was_dedup_or_cached = True
                                 await log_live(
                                     f"TOOL_CALL_DEDUP {fn_name} args={json.dumps(fn_args)[:300]}"
                                 )
@@ -884,6 +1051,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                 except Exception as err:  # noqa: BLE001
                                     res = {"error": str(err)}
                             elif cached is not None and (time.monotonic() - cached[0]) <= 5.0:
+                                was_dedup_or_cached = True
                                 await log_live(
                                     f"TOOL_CALL_CACHED {fn_name} args={json.dumps(fn_args)[:300]}"
                                 )
@@ -898,6 +1066,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                 await send_client_json(
                                     {"type": "tool_start", "name": fn_name, "args": fn_args}
                                 )
+
                                 async def _emit_thought(thought_text: str) -> None:
                                     await send_client_json(
                                         {"type": "tool_thought", "name": fn_name, "text": thought_text}
@@ -937,21 +1106,160 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                         fut.set_result(res)
                                 finally:
                                     in_flight_calls.pop(dedup_key, None)
-                                    await send_client_json({"type": "tool_end", "name": fn_name})
 
-                            pending_tool_responses.append(
-                                {
+                            # Direct Antigravity delivery: distinct TTS voice OR instant silent text
+                            delivered_directly = False
+                            agy_text = ""
+                            if (
+                                fn_name == "ask_antigravity"
+                                and isinstance(res, dict)
+                                and not res.get("error")
+                                and str(res.get("response") or "").strip()
+                            ):
+                                agy_text = str(res["response"]).strip()
+                                want_direct = speaker_muted or (agy_voice != voice)
+                                if want_direct and was_dedup_or_cached and dedup_key in delivered_cache_keys:
+                                    delivered_directly = True
+                                elif want_direct:
+                                    if speaker_muted:
+                                        if not was_dedup_or_cached:
+                                            await send_client_json(
+                                                {"type": "tool_end", "name": fn_name, "direct_delivery": True}
+                                            )
+                                            tool_end_sent = True
+                                        await send_client_json(
+                                            {"type": "output_transcript", "text": agy_text, "source": "antigravity"}
+                                        )
+                                        if user_buf:
+                                            await log_live("USER: " + "".join(user_buf).strip())
+                                            user_buf.clear()
+                                        await log_live(f"AGY (silent): {agy_text}")
+                                        await send_client_json(
+                                            {"type": "turn_complete", "source": "antigravity"}
+                                        )
+                                        delivered_directly = True
+                                        delivered_cache_keys[dedup_key] = time.monotonic()
+                                    else:
+                                        agy_tts_cancel.clear()
+                                        if not was_dedup_or_cached:
+                                            await send_client_json(
+                                                {
+                                                    "type": "tool_thought",
+                                                    "name": fn_name,
+                                                    "text": f"Speaking as Antigravity ({agy_voice})...",
+                                                }
+                                            )
+                                        first_chunk_sent = False
+
+                                        async def _on_tts_chunk(pcm_bytes: bytes) -> None:
+                                            nonlocal first_chunk_sent, tool_end_sent
+                                            if speaker_muted or agy_tts_cancel.is_set() or client_ws.closed:
+                                                agy_tts_cancel.set()
+                                                return
+                                            if not first_chunk_sent:
+                                                first_chunk_sent = True
+                                                if not was_dedup_or_cached and not tool_end_sent:
+                                                    await send_client_json(
+                                                        {"type": "tool_end", "name": fn_name, "direct_delivery": True}
+                                                    )
+                                                    tool_end_sent = True
+                                                await send_client_json(
+                                                    {
+                                                        "type": "output_transcript",
+                                                        "text": agy_text,
+                                                        "source": "antigravity",
+                                                    }
+                                                )
+                                            if not client_ws.closed:
+                                                await client_ws.send_bytes(pcm_bytes)
+
+                                        tts_ok = await _stream_agy_tts(
+                                            hass,
+                                            api_key,
+                                            agy_text,
+                                            agy_voice,
+                                            lang,
+                                            _on_tts_chunk,
+                                            agy_tts_cancel,
+                                        )
+                                        if tts_ok and first_chunk_sent:
+                                            if user_buf:
+                                                await log_live("USER: " + "".join(user_buf).strip())
+                                                user_buf.clear()
+                                            await log_live(f"AGY ({agy_voice}): {agy_text}")
+                                            await send_client_json(
+                                                {"type": "turn_complete", "source": "antigravity"}
+                                            )
+                                            delivered_directly = True
+                                            delivered_cache_keys[dedup_key] = time.monotonic()
+                                        elif speaker_muted:
+                                            # User muted speaker before first TTS chunk arrived -> deliver text silently
+                                            if not was_dedup_or_cached and not tool_end_sent:
+                                                await send_client_json(
+                                                    {"type": "tool_end", "name": fn_name, "direct_delivery": True}
+                                                )
+                                                tool_end_sent = True
+                                            await send_client_json(
+                                                {
+                                                    "type": "output_transcript",
+                                                    "text": agy_text,
+                                                    "source": "antigravity",
+                                                }
+                                            )
+                                            if user_buf:
+                                                await log_live("USER: " + "".join(user_buf).strip())
+                                                user_buf.clear()
+                                            await log_live(f"AGY (silent): {agy_text}")
+                                            await send_client_json(
+                                                {"type": "turn_complete", "source": "antigravity"}
+                                            )
+                                            delivered_directly = True
+                                            delivered_cache_keys[dedup_key] = time.monotonic()
+                                        else:
+                                            _LOGGER.warning(
+                                                "AGY TTS unavailable for voice %s; falling back to Gemini Live voice",
+                                                agy_voice,
+                                            )
+
+                            if not was_dedup_or_cached and not tool_end_sent:
+                                await send_client_json({"type": "tool_end", "name": fn_name})
+
+                            if delivered_directly:
+                                resp_payload: dict[str, Any] = {
                                     "id": fn_id,
                                     "name": fn_name,
-                                    "response": {"result": res},
+                                    "response": {
+                                        "result": {
+                                            "status": "delivered_to_user_directly",
+                                            "antigravity_reply": agy_text,
+                                            "instruction": (
+                                                "Antigravity's reply above has ALREADY been delivered "
+                                                "directly to the user. Keep it in memory for follow-up "
+                                                "questions, and DO NOT repeat, summarize, or acknowledge "
+                                                "it aloud — remain completely silent."
+                                            ),
+                                        }
+                                    },
                                 }
-                            )
+                                pending_tool_responses.append((resp_payload, True))
+                            else:
+                                pending_tool_responses.append(
+                                    (
+                                        {
+                                            "id": fn_id,
+                                            "name": fn_name,
+                                            "response": {"result": res},
+                                        },
+                                        False,
+                                    )
+                                )
                     finally:
                         in_flight_batches -= 1
                         if in_flight_batches == 0 and pending_tool_responses and not gemini_ws.closed:
                             flush_task = asyncio.create_task(_delayed_flush())
 
                 async def client_to_gemini() -> None:
+                    nonlocal speaker_mode, speaker_muted, suppress_gemini_turns
                     last_cam_save = 0.0
                     async for msg in client_ws:
                         if msg.type == aiohttp.WSMsgType.BINARY:
@@ -975,9 +1283,27 @@ class AgyLiveWebSocketView(HomeAssistantView):
                             mtype = data.get("type")
                             if mtype == "ping":
                                 await send_client_json({"type": "pong"})
+                            elif mtype == "speaker_state":
+                                new_mode = str(data.get("mode") or "")
+                                if new_mode in ALLOWED_SPEAKER_MODES:
+                                    speaker_mode = new_mode
+                                if "muted" in data:
+                                    speaker_muted = bool(data["muted"])
+                                elif speaker_mode == "muted":
+                                    speaker_muted = True
+                                elif speaker_mode == "unmuted":
+                                    speaker_muted = False
+                                if speaker_muted:
+                                    agy_tts_cancel.set()
+                            elif mtype == "interrupt":
+                                agy_tts_cancel.set()
                             elif mtype == "text":
                                 txt = str(data.get("text") or "").strip()
                                 if txt:
+                                    suppress_gemini_turns = 0
+                                    agy_tts_cancel.set()
+                                    if speaker_mode == "auto":
+                                        speaker_muted = True
                                     await gemini_ws.send_str(
                                         json.dumps(
                                             {
@@ -1022,6 +1348,10 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                         )
                                     )
                                 else:
+                                    suppress_gemini_turns = 0
+                                    agy_tts_cancel.set()
+                                    if speaker_mode == "auto":
+                                        speaker_muted = True
                                     fname = str(data.get("filename") or "image.jpg")
                                     caption = str(data.get("caption") or "").strip()
                                     try:
@@ -1062,6 +1392,10 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                 fname = str(data.get("filename") or "file.txt")
                                 ftext = str(data.get("text") or "")[:32000]
                                 if ftext:
+                                    suppress_gemini_turns = 0
+                                    agy_tts_cancel.set()
+                                    if speaker_mode == "auto":
+                                        speaker_muted = True
                                     await gemini_ws.send_str(
                                         json.dumps(
                                             {
@@ -1085,6 +1419,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                             break
 
                 async def gemini_to_client() -> None:
+                    nonlocal speaker_muted, suppress_gemini_turns
                     async for msg in gemini_ws:
                         if msg.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
                             raw_text = (
@@ -1099,11 +1434,17 @@ class AgyLiveWebSocketView(HomeAssistantView):
 
                             if "setupComplete" in payload:
                                 await send_client_json(
-                                    {"type": "ready", "model": model, "voice": voice}
+                                    {
+                                        "type": "ready",
+                                        "model": model,
+                                        "voice": voice,
+                                        "agy_voice": agy_voice,
+                                    }
                                 )
                                 continue
 
                             if "toolCall" in payload:
+                                suppress_gemini_turns = 0
                                 fcs = payload["toolCall"].get("functionCalls", [])
                                 if fcs:
                                     t = asyncio.create_task(run_tool_calls(fcs))
@@ -1124,55 +1465,65 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                 continue
 
                             if sc.get("interrupted"):
-                                await send_client_json({"type": "interrupted"})
+                                if suppress_gemini_turns <= 0:
+                                    await send_client_json({"type": "interrupted"})
 
                             if "inputTranscription" in sc:
                                 txt = sc["inputTranscription"].get("text") or ""
                                 if txt:
+                                    suppress_gemini_turns = 0
+                                    if speaker_mode == "auto":
+                                        speaker_muted = False
                                     user_buf.append(txt)
                                     await send_client_json(
                                         {"type": "input_transcript", "text": txt}
                                     )
 
                             if "outputTranscription" in sc:
-                                txt = sc["outputTranscription"].get("text") or ""
-                                # Strip leaked Gemini Live internal tool-call tokens (e.g. "ಮcall:tool{...}")
-                                if "call:" in txt:
-                                    txt = re.sub(
-                                        r"[^\x00-\x7F]*call:[a-zA-Z0-9_]+\{[^}]*\}",
-                                        "",
-                                        txt,
-                                    )
-                                    txt = re.sub(
-                                        r"[^\x00-\x7F]*call:[a-zA-Z0-9_]+\{[a-zA-Z0-9_:.,\"'\-\s]*?(?=[A-Z][a-z]|\s*$)",
-                                        "",
-                                        txt,
-                                    )
-                                if txt:
+                                if suppress_gemini_turns <= 0:
+                                    txt = sc["outputTranscription"].get("text") or ""
+                                    # Strip leaked Gemini Live internal tool-call tokens (e.g. "ಮcall:tool{...}")
+                                    if "call:" in txt:
+                                        txt = re.sub(
+                                            r"[^\x00-\x7F]*call:[a-zA-Z0-9_]+\{[^}]*\}",
+                                            "",
+                                            txt,
+                                        )
+                                        txt = re.sub(
+                                            r"[^\x00-\x7F]*call:[a-zA-Z0-9_]+\{[a-zA-Z0-9_:.,\"'\-\s]*?(?=[A-Z][a-z]|\s*$)",
+                                            "",
+                                            txt,
+                                        )
+                                    if txt:
+                                        if user_buf:
+                                            await log_live("USER: " + "".join(user_buf).strip())
+                                            user_buf.clear()
+                                        ai_buf.append(txt)
+                                        await send_client_json(
+                                            {"type": "output_transcript", "text": txt}
+                                        )
+
+                            model_turn = sc.get("modelTurn") or {}
+                            if suppress_gemini_turns <= 0 and not speaker_muted:
+                                for part in model_turn.get("parts", []):
+                                    inline = part.get("inlineData")
+                                    if inline and inline.get("data"):
+                                        pcm_bytes = base64.b64decode(inline["data"])
+                                        if not client_ws.closed:
+                                            await client_ws.send_bytes(pcm_bytes)
+
+                            if sc.get("turnComplete"):
+                                if suppress_gemini_turns > 0:
+                                    suppress_gemini_turns = max(0, suppress_gemini_turns - 1)
+                                    ai_buf.clear()
+                                else:
                                     if user_buf:
                                         await log_live("USER: " + "".join(user_buf).strip())
                                         user_buf.clear()
-                                    ai_buf.append(txt)
-                                    await send_client_json(
-                                        {"type": "output_transcript", "text": txt}
-                                    )
-
-                            model_turn = sc.get("modelTurn") or {}
-                            for part in model_turn.get("parts", []):
-                                inline = part.get("inlineData")
-                                if inline and inline.get("data"):
-                                    pcm_bytes = base64.b64decode(inline["data"])
-                                    if not client_ws.closed:
-                                        await client_ws.send_bytes(pcm_bytes)
-
-                            if sc.get("turnComplete"):
-                                if user_buf:
-                                    await log_live("USER: " + "".join(user_buf).strip())
-                                    user_buf.clear()
-                                if ai_buf:
-                                    await log_live("AI: " + "".join(ai_buf).strip())
-                                    ai_buf.clear()
-                                await send_client_json({"type": "turn_complete"})
+                                    if ai_buf:
+                                        await log_live("AI: " + "".join(ai_buf).strip())
+                                        ai_buf.clear()
+                                    await send_client_json({"type": "turn_complete"})
 
                         elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
                             _LOGGER.info(
