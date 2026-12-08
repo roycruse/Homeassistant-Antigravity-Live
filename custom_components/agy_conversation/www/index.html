@@ -56,60 +56,65 @@
 
     .stage {
       flex: 0 0 auto; display: flex; flex-direction: column; align-items: center;
-      justify-content: center; padding: 18px 0 12px;
+      justify-content: center; padding: 6px 0 8px; gap: 6px;
     }
     .orb-wrap {
-      position: relative; width: 220px; height: 220px; display: grid; place-items: center;
+      position: relative; width: 100%; height: 84px;
+      border-radius: 20px; overflow: hidden;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.45), 0 4px 18px rgba(0, 0, 0, 0.25);
+      display: flex; align-items: center; justify-content: center;
       cursor: pointer; user-select: none;
+      transition: border-color 0.3s ease, box-shadow 0.3s ease;
     }
+    .orb-wrap:active { transform: scale(0.99); }
     .wave-canvas {
       position: absolute;
-      inset: -20px;
-      width: 260px;
-      height: 260px;
+      inset: 0;
+      width: 100%;
+      height: 100%;
       pointer-events: none;
       z-index: 1;
-      filter: blur(14px);
-      opacity: 0.92;
     }
     .orb-ring {
-      position: absolute; inset: 0; border-radius: 50%;
-      border: 2px solid rgba(96, 165, 250, 0.28);
-      transition: transform 0.12s ease-out, border-color 0.3s;
+      position: absolute; inset: 0; border-radius: 20px;
+      border: 1.5px solid rgba(96, 165, 250, 0.22);
+      pointer-events: none; z-index: 2;
+      transition: opacity 0.15s ease-out, border-color 0.3s;
     }
     .orb {
-      width: 136px; height: 136px; border-radius: 50%;
-      background: radial-gradient(circle at 35% 30%, #93c5fd, #4f46e5 65%, #1e1b4b);
-      box-shadow: 0 0 42px rgba(99, 102, 241, 0.45);
-      display: grid; place-items: center;
-      transition: transform 0.12s ease-out, background 0.35s, box-shadow 0.35s;
+      position: relative; z-index: 3;
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 4px 13px; border-radius: 999px;
+      background: rgba(11, 16, 32, 0.62);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+      transition: background 0.3s, border-color 0.3s, box-shadow 0.3s;
     }
     .orb.listening {
-      background: radial-gradient(circle at 35% 30%, #6ee7b7, #059669 65%, #064e3b);
-      box-shadow: 0 0 48px rgba(52, 211, 153, 0.55);
+      border-color: rgba(52, 211, 153, 0.55);
+      box-shadow: 0 0 18px rgba(52, 211, 153, 0.28);
     }
     .orb.speaking {
-      background: radial-gradient(circle at 35% 30%, #93c5fd, #6366f1 65%, #312e81);
-      box-shadow: 0 0 56px rgba(96, 165, 250, 0.7);
+      border-color: rgba(96, 165, 250, 0.65);
+      box-shadow: 0 0 20px rgba(99, 102, 241, 0.35);
     }
     .orb.tool {
-      background: radial-gradient(circle at 35% 30%, #fde68a, #d97706 65%, #78350f);
-      box-shadow: 0 0 50px rgba(251, 191, 36, 0.6);
-      animation: pulse 1.2s ease-in-out infinite;
+      border-color: rgba(251, 191, 36, 0.65);
+      box-shadow: 0 0 20px rgba(251, 191, 36, 0.32);
     }
     .orb.muted {
-      background: radial-gradient(circle at 35% 30%, #64748b, #334155 70%, #0f172a);
-      box-shadow: 0 0 18px rgba(100, 116, 139, 0.3);
+      border-color: rgba(100, 116, 139, 0.45);
+      background: rgba(15, 23, 42, 0.78);
     }
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.07); }
-    }
-    .orb-label { font-size: 15px; font-weight: 600; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.4); }
+    .orb-label { font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: #f8fafc; text-shadow: 0 1px 4px rgba(0,0,0,0.5); }
     .status-pill {
-      margin-top: 14px; font-size: 13px; color: var(--muted);
+      font-size: 12px; color: var(--muted);
       background: var(--surface); border: 1px solid var(--border);
-      padding: 6px 14px; border-radius: 999px; max-width: 92%;
+      padding: 4px 12px; border-radius: 999px; max-width: 96%;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
 
@@ -319,14 +324,13 @@
     .call-btn.cam.active { background: rgba(52, 211, 153, 0.2); border-color: var(--green); color: #a7f3d0; }
     .call-btn.direct { background: var(--surface); border: 1px solid var(--border); color: var(--text); flex: 0 0 auto; padding: 14px 12px; font-size: 14px; }
     .call-btn.direct.active { background: rgba(245, 158, 11, 0.22); border-color: #f59e0b; color: #fde68a; }
-    .orb { position: relative; }
-    .orb.tool::after {
-      content: ""; position: absolute; inset: -6px; border-radius: 50%;
-      border: 3px solid transparent;
-      border-top-color: #a5b4fc; border-right-color: #34d399;
-      animation: spin 0.9s linear infinite; pointer-events: none;
+    .orb.tool::before {
+      content: ""; width: 10px; height: 10px; border-radius: 50%;
+      border: 2px solid rgba(251, 191, 36, 0.28);
+      border-top-color: #fde047; border-right-color: #34d399;
+      animation: spin 0.8s linear infinite; flex-shrink: 0;
     }
-    .orb-label { white-space: pre-line; text-align: center; line-height: 1.25; }
+    .orb-label { white-space: nowrap; text-align: center; line-height: 1.2; }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
@@ -343,9 +347,9 @@
 
     <div class="stage">
       <div class="orb-wrap" id="orbWrap">
-        <canvas class="wave-canvas" id="waveCanvas" width="440" height="440"></canvas>
+        <canvas class="wave-canvas" id="waveCanvas" width="800" height="168"></canvas>
         <div class="orb-ring" id="orbRing"></div>
-        <div class="orb" id="orb" style="position:relative;z-index:2;"><span class="orb-label" id="orbLabel">Tap to Call</span></div>
+        <div class="orb" id="orb"><span class="orb-label" id="orbLabel">Tap to Call</span></div>
       </div>
       <div class="status-pill" id="statusPill">Ready — Gemini Live + Home Assistant</div>
     </div>
@@ -441,7 +445,7 @@
       <div class="field">
         <label>Echo Protection</label>
         <select id="echoSelect">
-          <option value="speaker">Speakerphone / Car (Zero Echo — tap orb to interrupt)</option>
+          <option value="speaker">Speakerphone / Car (Zero Echo — tap wave to interrupt)</option>
           <option value="headphones">Headphones / Earbuds (Voice barge-in enabled)</option>
         </select>
       </div>
@@ -449,7 +453,7 @@
         <label>Startup Behavior</label>
         <select id="autoStartSelect">
           <option value="on">Auto-connect immediately on open</option>
-          <option value="off">Manual (tap orb to start call)</option>
+          <option value="off">Manual (tap wave to start call)</option>
         </select>
       </div>
       <div class="modal-actions">
@@ -738,76 +742,199 @@
         } catch (_) {}
       }
 
+      function resizeWaveCanvas() {
+        if (!waveCanvas) return;
+        const rect = waveCanvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const targetW = Math.max(300, Math.round(rect.width * dpr));
+        const targetH = Math.max(84, Math.round(rect.height * dpr));
+        if (waveCanvas.width !== targetW || waveCanvas.height !== targetH) {
+          waveCanvas.width = targetW;
+          waveCanvas.height = targetH;
+        }
+      }
+      window.addEventListener("resize", resizeWaveCanvas);
+
       function startWaveformLoop() {
         if (!waveCtx || waveRaf) return;
-        const bins = new Uint8Array(64);
+        resizeWaveCanvas();
+        const freqBins = new Uint8Array(64);
+        const timeBins = new Uint8Array(128);
         let smoothEnergy = 0;
+
+        // Sharp ECG-like heartbeat spike helper for idle / working pulse
+        const ecgSpike = (u) => {
+          // u in [0, 1)
+          const d = u - 0.5;
+          if (Math.abs(d) > 0.16) return 0;
+          if (d > -0.14 && d < -0.09) return 0.18 * Math.sin(((d + 0.14) / 0.05) * Math.PI); // P wave
+          if (d >= -0.05 && d < -0.025) return -0.25 * Math.sin(((d + 0.05) / 0.025) * Math.PI); // Q dip
+          if (d >= -0.025 && d < 0.015) return 1.0 * Math.sin(((d + 0.025) / 0.04) * Math.PI); // R peak
+          if (d >= 0.015 && d < 0.045) return -0.35 * Math.sin(((d - 0.015) / 0.03) * Math.PI); // S dip
+          if (d >= 0.07 && d < 0.14) return 0.28 * Math.sin(((d - 0.07) / 0.07) * Math.PI); // T wave
+          return 0;
+        };
+
         const draw = () => {
           waveRaf = requestAnimationFrame(draw);
+          resizeWaveCanvas();
           const w = waveCanvas.width;
           const h = waveCanvas.height;
-          const cx = w / 2;
-          const cy = h / 2;
+          const midY = h / 2;
           waveCtx.clearRect(0, 0, w, h);
-          if (!isConnected) return;
 
-          wavePhase += 0.025;
-          const activeAnalyser = isPlayingAudio ? playAnalyser : (!isMuted ? micAnalyser : null);
+          wavePhase += isConnected ? 0.04 : 0.018;
+          const activeAnalyser = isConnected
+            ? (isPlayingAudio ? playAnalyser : (!isMuted ? micAnalyser : null))
+            : null;
+
           let bass = 0, mid = 0, treble = 0;
+          let hasTimeWave = false;
           if (activeAnalyser) {
-            activeAnalyser.getByteFrequencyData(bins);
-            for (let i = 0; i < 6; i++) bass += bins[i];
-            for (let i = 6; i < 18; i++) mid += bins[i];
-            for (let i = 18; i < 36; i++) treble += bins[i];
+            activeAnalyser.getByteFrequencyData(freqBins);
+            activeAnalyser.getByteTimeDomainData(timeBins);
+            hasTimeWave = true;
+            for (let i = 0; i < 6; i++) bass += freqBins[i];
+            for (let i = 6; i < 18; i++) mid += freqBins[i];
+            for (let i = 18; i < 36; i++) treble += freqBins[i];
             bass /= (6 * 255);
             mid /= (12 * 255);
             treble /= (18 * 255);
           }
           const rawEnergy = Math.min(1, bass * 0.5 + mid * 0.35 + treble * 0.15);
-          smoothEnergy += (rawEnergy - smoothEnergy) * 0.18;
+          smoothEnergy += (rawEnergy - smoothEnergy) * 0.2;
 
-          const isTool = orb.classList.contains("tool") || orb.classList.contains("thinking");
-          const palette = isTool
-            ? ["rgba(251,191,36,0.75)", "rgba(245,158,11,0.65)", "rgba(253,224,71,0.55)"]
-            : isPlayingAudio
-              ? ["rgba(56,189,248,0.8)", "rgba(139,92,246,0.75)", "rgba(232,121,249,0.65)"]
-              : ["rgba(52,211,153,0.75)", "rgba(56,189,248,0.7)", "rgba(99,102,241,0.55)"];
+          const isTool = isConnected && (orb.classList.contains("tool") || orb.classList.contains("thinking"));
+          const isMutedState = isConnected && isMuted && !isPlayingAudio && !isTool;
 
+          // Palette: [nebula1, nebula2, nebula3, primaryStroke, secondaryStroke, glowColor]
+          let pal;
+          if (!isConnected) {
+            pal = [
+              "rgba(99,102,241,0.42)", "rgba(56,189,248,0.34)", "rgba(139,92,246,0.34)",
+              "#93c5fd", "rgba(129,140,248,0.5)", "rgba(96,165,250,0.85)"
+            ];
+          } else if (isTool) {
+            pal = [
+              "rgba(251,191,36,0.52)", "rgba(245,158,11,0.44)", "rgba(253,224,71,0.36)",
+              "#fde047", "rgba(251,191,36,0.52)", "rgba(251,191,36,0.9)"
+            ];
+          } else if (isMutedState) {
+            pal = [
+              "rgba(100,116,139,0.22)", "rgba(71,85,105,0.20)", "rgba(148,163,184,0.16)",
+              "#64748b", "rgba(100,116,139,0.35)", "rgba(100,116,139,0.45)"
+            ];
+          } else if (isPlayingAudio) {
+            pal = [
+              "rgba(56,189,248,0.58)", "rgba(139,92,246,0.52)", "rgba(232,121,249,0.45)",
+              "#e0f2fe", "rgba(167,139,250,0.68)", "rgba(56,189,248,0.95)"
+            ];
+          } else {
+            pal = [
+              "rgba(52,211,153,0.52)", "rgba(56,189,248,0.44)", "rgba(99,102,241,0.35)",
+              "#6ee7b7", "rgba(56,189,248,0.55)", "rgba(52,211,153,0.9)"
+            ];
+          }
+
+          // 1. Soft glowing horizontal nebula clouds that expand with voice energy
           waveCtx.save();
           waveCtx.globalCompositeOperation = "lighter";
-
-          // 3 soft orbiting nebula clouds that swell and drift with the voice
           const bands = [bass, mid, treble];
           for (let k = 0; k < 3; k++) {
-            const angle = wavePhase * (0.9 + k * 0.35) + k * ((Math.PI * 2) / 3);
-            const bandVal = isTool ? (0.35 + 0.25 * Math.sin(wavePhase * 3 + k * 2)) : bands[k];
-            const orbit = 26 + smoothEnergy * 34 + bandVal * 18;
-            const ox = cx + Math.cos(angle) * orbit;
-            const oy = cy + Math.sin(angle * 0.85) * orbit;
-            const r = 110 + smoothEnergy * 55 + bandVal * 32;
+            const bandVal = isTool
+              ? (0.35 + 0.25 * Math.sin(wavePhase * 2.2 + k * 2.1))
+              : (!isConnected ? (0.14 + 0.08 * Math.sin(wavePhase + k * 2)) : bands[k]);
+            const nx = w * (0.22 + k * 0.28) + Math.sin(wavePhase * (0.7 + k * 0.25) + k * 1.9) * (w * 0.08);
+            const ny = midY + Math.cos(wavePhase * (0.85 + k * 0.2) + k * 2.3) * (h * 0.14);
+            const rx = Math.max(h * 0.9, w * (0.18 + smoothEnergy * 0.14 + bandVal * 0.09));
+            const ry = h * (0.45 + smoothEnergy * 0.52 + bandVal * 0.35);
 
-            const grad = waveCtx.createRadialGradient(ox, oy, 10, ox, oy, r);
-            grad.addColorStop(0, palette[k]);
-            grad.addColorStop(0.55, palette[k].replace(/0\.\d+\)/, "0.28)"));
+            waveCtx.save();
+            waveCtx.translate(nx, ny);
+            waveCtx.scale(rx / Math.max(1, ry), 1);
+            const grad = waveCtx.createRadialGradient(0, 0, 2, 0, 0, ry);
+            grad.addColorStop(0, pal[k]);
+            grad.addColorStop(0.55, pal[k].replace(/0\.\d+\)/, "0.18)"));
             grad.addColorStop(1, "rgba(0,0,0,0)");
             waveCtx.fillStyle = grad;
             waveCtx.beginPath();
-            waveCtx.arc(ox, oy, r, 0, Math.PI * 2);
+            waveCtx.arc(0, 0, ry, 0, Math.PI * 2);
             waveCtx.fill();
+            waveCtx.restore();
           }
-
           waveCtx.restore();
+
+          // 2. Crisp glowing horizontal ECG / audio waveform ribbons
+          const pts = 112;
+          const maxAmp = h * 0.40;
+          const drawTrace = (ampScale, phaseShift, strokeColor, lineW, blurPx, alpha) => {
+            waveCtx.save();
+            waveCtx.globalAlpha = alpha;
+            waveCtx.strokeStyle = strokeColor;
+            waveCtx.lineWidth = lineW;
+            waveCtx.lineJoin = "round";
+            waveCtx.lineCap = "round";
+            waveCtx.shadowColor = pal[5];
+            waveCtx.shadowBlur = blurPx;
+            waveCtx.beginPath();
+
+            for (let i = 0; i <= pts; i++) {
+              const t = i / pts; // 0..1 across width
+              const x = t * w;
+              // Smooth Hanning-like taper so left/right edges sit calmly on center line
+              const env = Math.pow(Math.sin(t * Math.PI), 1.35);
+              let yOff = 0;
+
+              if (!isConnected) {
+                // Calm living ECG heartbeat logo trace while idle
+                const scan = (t - (wavePhase * 0.22) % 1 + 1) % 1;
+                const beat = ecgSpike(scan) * maxAmp * 0.62;
+                const drift = Math.sin(t * Math.PI * 4 + wavePhase + phaseShift) * (h * 0.035);
+                yOff = (beat + drift) * env * ampScale;
+              } else if (isTool) {
+                // Active amber ECG sweep while Antigravity / tools run
+                const scan = (t - (wavePhase * 0.42) % 1 + 1) % 1;
+                const beat = ecgSpike(scan) * maxAmp * 0.92;
+                const ripple = Math.sin(t * Math.PI * 8 - wavePhase * 3 + phaseShift) * (h * 0.055);
+                yOff = (beat + ripple) * env * ampScale;
+              } else if (isMutedState) {
+                yOff = Math.sin(t * Math.PI * 2 + wavePhase * 0.5) * (h * 0.018) * env * ampScale;
+              } else if (hasTimeWave) {
+                // Real live audio waveform blended with harmonic carrier for silky motion
+                const binIdx = Math.min(timeBins.length - 1, Math.floor(t * (timeBins.length - 1)));
+                const sample = (timeBins[binIdx] - 128) / 128; // -1..1
+                const boost = isPlayingAudio ? 1.85 : 2.35;
+                const liveSignal = Math.max(-1, Math.min(1, sample * boost));
+                const harmonic =
+                  Math.sin(t * Math.PI * 6 + wavePhase * 2.4 + phaseShift) *
+                  (0.06 + smoothEnergy * 0.42);
+                const idleBreath =
+                  Math.sin(t * Math.PI * 4 - wavePhase * 1.4 + phaseShift) * 0.045;
+                yOff = (liveSignal * 0.78 + harmonic * 0.45 + idleBreath) * maxAmp * env * ampScale;
+              }
+
+              const y = midY + yOff;
+              if (i === 0) waveCtx.moveTo(x, y);
+              else waveCtx.lineTo(x, y);
+            }
+            waveCtx.stroke();
+            waveCtx.restore();
+          };
+
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          // Secondary trailing harmonic wave
+          drawTrace(0.72, 1.4, pal[4], 1.6 * dpr, 10 * dpr, 0.72);
+          // Primary luminous foreground ECG / audio trace
+          drawTrace(1.0, 0.0, pal[3], 2.4 * dpr, 14 * dpr, 0.98);
         };
         waveRaf = requestAnimationFrame(draw);
       }
 
       function stopWaveformLoop() {
-        if (waveRaf) {
-          cancelAnimationFrame(waveRaf);
-          waveRaf = null;
-        }
-        if (waveCtx) waveCtx.clearRect(0, 0, waveCanvas.width, waveCanvas.height);
+        // Keep the gentle idle ECG waveform alive as the logo even when disconnected
+        if (!waveRaf && waveCtx) startWaveformLoop();
       }
+      startWaveformLoop();
 
       function clearBufferStallTimer() {
         if (bufferStallTimer) {
@@ -842,7 +969,7 @@
           isPlayingAudio = true;
           const isSpeaker = getEchoMode() === "speaker";
           const speakHint = isSpeaker
-            ? "AGY is speaking (tap orb to interrupt)"
+            ? "AGY is speaking (tap wave to interrupt)"
             : "AGY is speaking (interrupt anytime)";
           setStatus(speakHint, "live", "speaking", isSpeaker ? "Tap to interrupt" : "Speaking");
         }
@@ -1109,8 +1236,8 @@
             ws.send(pcm);
           }
           if (!isPlayingAudio) {
-            const scale = 1 + Math.min(0.28, rms * 2.4);
-            orbRing.style.transform = `scale(${scale.toFixed(3)})`;
+            const glowAlpha = Math.min(0.85, 0.2 + rms * 3.0);
+            orbRing.style.borderColor = `rgba(52, 211, 153, ${glowAlpha.toFixed(2)})`;
           }
         };
         micAnalyser = captureCtx.createAnalyser();
@@ -1269,7 +1396,7 @@
             } else if (!wasConnected) {
               setStatus("Connection failed — check token or network", "err", "", "Tap to Call");
             } else {
-              setStatus("Call ended — tap orb to reconnect", "", "", "Tap to Call");
+              setStatus("Call ended — tap wave to reconnect", "", "", "Tap to Call");
             }
           };
 
@@ -1302,7 +1429,7 @@
         if (captureCtx) { try { captureCtx.close(); } catch (_) {} captureCtx = null; }
         if (playCtx) { try { playCtx.close(); } catch (_) {} playCtx = null; }
         releaseWakeLock();
-        orbRing.style.transform = "scale(1)";
+        orbRing.style.borderColor = "rgba(96, 165, 250, 0.22)";
         callBtn.disabled = false;
         callBtn.className = "call-btn start";
         callBtn.textContent = "🎙️ Start Live Call";
@@ -1317,7 +1444,7 @@
 
       function endCall() {
         cleanupCall();
-        setStatus("Call ended — tap orb to reconnect", "", "", "Tap to Call");
+        setStatus("Call ended — tap wave to reconnect", "", "", "Tap to Call");
       }
 
       function toggleMute() {
@@ -1471,11 +1598,11 @@
       function showToolBanner(label) {
         hideToolBanner();
         toolStartMs = Date.now();
-        const shortLabel = label.includes("Antigravity") ? "Talking to\nAntigravity" : "Working...";
+        const shortLabel = label.includes("Antigravity") ? "Antigravity" : "Working";
         orbLabel.textContent = shortLabel;
         toolTimerInterval = setInterval(() => {
           const s = Math.floor((Date.now() - toolStartMs) / 1000);
-          orbLabel.textContent = `${shortLabel}\n(${s}s)`;
+          orbLabel.textContent = `${shortLabel} · ${s}s`;
         }, 1000);
       }
 

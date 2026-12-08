@@ -5,6 +5,11 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.4.5] - 2026-12-08
+
+### Improved
+- **Compact Horizontal Living Waveform / ECG Ribbon (`www/index.html`):** Replaced the tall circular orb stage (~290 px) with a sleek, full-width ~84 px living waveform / ECG neon ribbon with soft drifting nebula clouds behind it, freeing ~175 px of vertical screen space for the chat transcript and live task checklist. Reacts in real time to live microphone (`micAnalyser`) and AI speech (`playAnalyser`) waveforms, sweeps an amber ECG pulse while tools run, breathes calmly as an idle heartbeat logo when disconnected, and retains full tap-to-call / tap-to-interrupt / tap-to-mute interaction.
+
 ## [1.4.4] - 2026-12-08
 
 ### Fixed
