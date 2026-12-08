@@ -22,7 +22,7 @@ Ask quick smart-home questions (*"Who's home?"*, *"Turn on the living room light
   - `call_ha_service` — Direct device & service control with verbal confirmation for critical actions.
   - `ask_antigravity` — Full local engineering agent via `agy` CLI with 30-minute rolling conversation continuity and real-time live thought/tool streaming (`POST /chat_stream`).
 - **⚡ Direct Mode:** Toggle **Direct ON** to turn the app into a silent, zero-filler voice relay straight to Antigravity on your server.
-- **📷 Live Camera Streaming & 📎 File / Screenshot Uploads:** Stream your phone camera at 1 fps (with automatic 3-second snapshots saved to `/config/www/agy_uploads/latest.jpg`) or attach screenshots, photos, YAML files, and logs so both Gemini Live and Antigravity can inspect them.
+- **📷 Live Camera Streaming & 📎 File / Screenshot Uploads:** Stream your phone camera at 1 fps (with automatic 3-second snapshots saved privately to `/config/agy_uploads/latest.jpg`, never exposed over `/local/`) or attach screenshots, photos, YAML files, and logs so both Gemini Live and Antigravity can inspect them.
 - **Echo-Free Mobile PWA:** Installable home-screen Progressive Web App (`/agy-live`) featuring a strict half-duplex **Speakerphone / Car** echo gate (tap orb to interrupt), **Headphones** voice barge-in mode, animated orb tool-processing spinner with elapsed timer, Screen Wake Lock, and Media Session controls.
 - **Persistent Project Memory (`AGENTS.md`):** Automatically pre-loads `/config/AGENTS.md` on every session and instructs the live model to delegate *"remember this"* preferences to Antigravity so your assistant never forgets across restarts.
 - **Native HA Assist Support:** Also registers **Antigravity Live** as a standard Home Assistant `ConversationEntity` for use in Assist pipelines.
@@ -219,8 +219,8 @@ You can also use the text/voice conversation entity directly inside Home Assista
 | --- | --- |
 | **Green / Blue / Amber Orb** | Tap to start a call, **tap while speaking to interrupt cleanly** (in Speakerphone mode), or tap while listening to mute. Turns amber with a rotating spinner & timer while tools or Antigravity are working. |
 | **⚡ Direct** | Reconnects in strict silent relay mode — every message goes straight to Antigravity with zero spoken filler phrases. |
-| **📷 Camera** | Streams your rear/front camera at 1 fps to Gemini Live and saves snapshots every 3 seconds to `/config/www/agy_uploads/latest.jpg` so you can ask Antigravity to inspect hardware, screens, or error codes. |
-| **📎 Attach** | Upload screenshots, photos, YAML files, or logs directly into the conversation (images are also saved to `/config/www/agy_uploads/latest.jpg`). |
+| **📷 Camera** | Streams your rear/front camera at 1 fps to Gemini Live and saves snapshots every 3 seconds privately to `/config/agy_uploads/latest.jpg` so you can ask Antigravity to inspect hardware, screens, or error codes. |
+| **📎 Attach** | Upload screenshots, photos, YAML files, or logs directly into the conversation (images are also saved privately to `/config/agy_uploads/latest.jpg`). |
 | **⚙️ Settings** | Configure Access Token, 30 Voices, Language/Accent, Live Model, Speakerphone vs. Headphones echo mode, and Auto-connect on launch. |
 
 Say **"new conversation"** or **"start fresh"** at any time to reset Antigravity's rolling 30-minute conversation context.
@@ -246,7 +246,8 @@ You can customize `bridge/server.py` via environment variables before launching 
 ## Security & Privacy Model
 
 - **Server-side Gemini API Key:** Your Gemini API key never leaves Home Assistant Core — the browser connects only to `/api/agy_live/ws` on your own HA instance.
-- **Constant-Time Bearer Auth:** Every WebSocket connection and bridge HTTP request requires your 64-character random bearer token (`hmac.compare_digest`).
+- **Constant-Time Bearer Auth & Per-IP Lockout Protection:** Every WebSocket connection requires a constant-time (`hmac.compare_digest`) 192-bit per-device or 256-bit bridge token. Repeated failed WebSocket or pairing attempts (5 within 15 minutes) automatically lock out the offending IP (`HTTP 429`) in persistent storage, with full visibility and one-click **Unban / Clear All** management in the Home Assistant **Antigravity Live** sidebar panel.
+- **Private Uploads (Never Exposed on `/local/`):** Camera snapshots and uploaded screenshots are saved to `/config/agy_uploads/latest.jpg` (outside `/config/www/`) so they are readable by Antigravity on disk and never served over HTTP.
 - **Internal Docker Network Only:** The AGY bridge on port `8765` is never published on host ports; only Home Assistant Core can reach `http://core-ssh:8765` over Supervisor's internal network.
 - **Note on Permissions:** The bridge invokes `agy` with `--dangerously-skip-permissions` so Antigravity can run non-interactively on your server. Protect your bearer token like a root SSH password, and only run this on a Home Assistant instance you control.
 

@@ -39,9 +39,9 @@ Running live duplex voice in a mobile web browser on speakerphone is notoriously
 
 ## 3. Vision & Upload Pipeline
 
-- **Live Camera (`📷`):** Captures video frames on an offscreen `<canvas>` at 1 fps (scaled to max 768 px JPEG), streams them over WebSocket to Gemini Live via `realtimeInput.video`, and writes a snapshot every 3 seconds to `/config/www/agy_uploads/latest.jpg` (offloaded to HA's executor thread).
-- **Uploads (`📎`):** Images are resized to max 1024 px JPEG, saved to `/config/www/agy_uploads/latest.jpg`, and sent to Gemini Live alongside any caption typed in the input bar. Text/YAML/log files (up to 32 KB) are sent as `clientContent` turns.
-- Because `latest.jpg` lives on the shared `/config` (`/homeassistant`) filesystem, Antigravity can inspect the exact uploaded image or live camera frame whenever you ask it to.
+- **Live Camera (`📷`):** Captures video frames on an offscreen `<canvas>` at 1 fps (scaled to max 768 px JPEG), streams them over WebSocket to Gemini Live via `realtimeInput.video`, and writes a snapshot every 3 seconds privately to `/config/agy_uploads/latest.jpg` (outside `/config/www/`, offloaded to HA's executor thread).
+- **Uploads (`📎`):** Images are resized to max 1024 px JPEG, saved privately to `/config/agy_uploads/latest.jpg`, and sent to Gemini Live alongside any caption typed in the input bar. Text/YAML/log files (up to 32 KB) are sent as `clientContent` turns.
+- Because `latest.jpg` lives on the shared `/config` (`/homeassistant`) filesystem outside `www/`, Antigravity can inspect the exact uploaded image or live camera frame without ever exposing it over unauthenticated HTTP (`/local/`).
 
 ---
 
@@ -73,4 +73,5 @@ Because Home Assistant's **Terminal & SSH** add-on wipes ephemeral `/root` on co
 | `/data/agy_bridge/bridge.log` | Terminal & SSH add-on | Bridge HTTP, stream, and `agy` execution/error logs |
 | `/config/agy_live.log` | Home Assistant `/config` | Live session transcripts, tool calls, and `TOOL_ERROR` logs |
 | `/config/AGENTS.md` (`← /root/AGENTS.md`) | Home Assistant `/config` | Shared persistent home memory for `agy` & AGY Live |
-| `/config/www/agy_uploads/latest.jpg` | Home Assistant `/config` | Latest uploaded image or live camera frame |
+| `/config/agy_uploads/latest.jpg` | Home Assistant `/config` | Private latest uploaded image or live camera frame (not exposed on `/local/`) |
+| `/config/.storage/agy_conversation.security` | Home Assistant `/config` | Persistent per-IP brute-force lockout store managed via sidebar panel |

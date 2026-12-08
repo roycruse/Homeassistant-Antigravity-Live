@@ -163,7 +163,7 @@ TOOL_DECLARATIONS = [
         "description": (
             "DEFAULT TOOL for all Home Assistant engineering, troubleshooting, feature/improvement "
             "discussions, config/YAML/automation inspection, add-on/HA logs, visual inspection of "
-            "saved camera/uploaded images (/config/www/agy_uploads/latest.jpg), code or config edits, "
+            "saved camera/uploaded images (/config/agy_uploads/latest.jpg), code or config edits, "
             "and persisting preferences to AGENTS.md. ALWAYS call this silently and immediately "
             "with zero spoken filler beforehand rather than guessing or improvising answers."
         ),
@@ -693,6 +693,14 @@ class AgyLiveWebSocketView(HomeAssistantView):
         hass: HomeAssistant = request.app["hass"]
         bridge_url, expected_token = _get_bridge_config(hass)
         supplied_token = request.query.get("token", "").strip()
+        client_ip = _get_client_ip(request)
+        client_ua = _short_ua(request.headers.get("User-Agent", ""))
+
+        if await _async_is_ip_locked(hass, client_ip, client_ua):
+            return web.Response(
+                status=429,
+                text="IP locked due to repeated failed attempts. Unban in Home Assistant Antigravity Live panel.",
+            )
 
         device_id: str | None = None
         authorized = bool(
@@ -703,8 +711,23 @@ class AgyLiveWebSocketView(HomeAssistantView):
             authorized = device_id is not None
 
         if not authorized:
-            _LOGGER.warning("AGY Live WS unauthorized attempt from %s", request.remote)
+            locked, count = await _async_record_auth_failure(
+                hass, client_ip, "Invalid or missing WebSocket token", client_ua
+            )
+            _LOGGER.warning(
+                "AGY Live WS unauthorized attempt (%d/%d) from %s",
+                count,
+                LOCKOUT_MAX_ATTEMPTS,
+                client_ip,
+            )
+            if locked:
+                return web.Response(
+                    status=429,
+                    text="IP locked due to repeated failed attempts. Unban in Home Assistant Antigravity Live panel.",
+                )
             return web.Response(status=401, text="Unauthorized")
+
+        _clear_auth_failures(hass, client_ip)
 
         api_key = _get_gemini_api_key(hass)
         if not api_key:
@@ -977,7 +1000,7 @@ class AgyLiveWebSocketView(HomeAssistantView):
                                     continue
 
                                 def _save_upload(raw_b64: str) -> None:
-                                    up_dir = Path(hass.config.path("www/agy_uploads"))
+                                    up_dir = Path(hass.config.path("agy_uploads"))
                                     up_dir.mkdir(parents=True, exist_ok=True)
                                     (up_dir / "latest.jpg").write_bytes(base64.b64decode(raw_b64))
 
@@ -1184,6 +1207,103 @@ class AgyLiveWebSocketView(HomeAssistantView):
 PAIR_CODE_TTL_SECONDS = 300
 DEVICE_STORE_VERSION = 1
 DEVICE_STORE_KEY = f"{DOMAIN}.devices"
+SECURITY_STORE_VERSION = 1
+SECURITY_STORE_KEY = f"{DOMAIN}.security"
+LOCKOUT_MAX_ATTEMPTS = 5
+LOCKOUT_WINDOW_SECONDS = 900
+
+
+def _get_client_ip(request: web.Request) -> str:
+    """Return the trusted client IP as resolved by Home Assistant's HTTP middleware."""
+    return (request.remote or "unknown").strip()
+
+
+def _get_security_store(hass: HomeAssistant) -> Store:
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    store = domain_data.get("security_store")
+    if store is None:
+        store = Store(hass, SECURITY_STORE_VERSION, SECURITY_STORE_KEY)
+        domain_data["security_store"] = store
+    return store
+
+
+async def _async_load_locked_ips(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    locked = domain_data.get("locked_ips")
+    if locked is None:
+        data = await _get_security_store(hass).async_load()
+        locked = dict((data or {}).get("locked_ips", {}))
+        domain_data["locked_ips"] = locked
+    return locked
+
+
+async def _async_save_locked_ips(hass: HomeAssistant, locked: dict[str, dict[str, Any]]) -> None:
+    hass.data.setdefault(DOMAIN, {})["locked_ips"] = locked
+    await _get_security_store(hass).async_save({"locked_ips": locked})
+
+
+async def _async_is_ip_locked(hass: HomeAssistant, ip: str, ua: str = "") -> bool:
+    locked = await _async_load_locked_ips(hass)
+    entry = locked.get(ip)
+    if not entry:
+        return False
+    entry["blocked_hits"] = int(entry.get("blocked_hits", 0)) + 1
+    entry["last_attempt"] = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+    if ua:
+        entry["user_agent"] = ua
+    await _async_save_locked_ips(hass, locked)
+    _LOGGER.warning("AGY Live blocked locked-out IP %s (hit #%d)", ip, entry["blocked_hits"])
+    return True
+
+
+def _clear_auth_failures(hass: HomeAssistant, ip: str) -> None:
+    failures: dict[str, dict[str, Any]] = hass.data.setdefault(DOMAIN, {}).setdefault(
+        "failed_attempts", {}
+    )
+    failures.pop(ip, None)
+
+
+async def _async_record_auth_failure(
+    hass: HomeAssistant, ip: str, reason: str, ua: str = ""
+) -> tuple[bool, int]:
+    """Record a failed auth attempt; lock the IP once threshold is reached in window."""
+    now_mono = time.monotonic()
+    now_str = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
+    failures: dict[str, dict[str, Any]] = hass.data.setdefault(DOMAIN, {}).setdefault(
+        "failed_attempts", {}
+    )
+    rec = failures.get(ip) or {"timestamps": []}
+    recent_ts = [t for t in rec["timestamps"] if (now_mono - t) <= LOCKOUT_WINDOW_SECONDS]
+    recent_ts.append(now_mono)
+    count = len(recent_ts)
+    rec.update(
+        {
+            "timestamps": recent_ts,
+            "reason": reason,
+            "last_attempt": now_str,
+            "user_agent": ua,
+        }
+    )
+    failures[ip] = rec
+
+    if count >= LOCKOUT_MAX_ATTEMPTS:
+        locked = await _async_load_locked_ips(hass)
+        locked[ip] = {
+            "ip": ip,
+            "reason": reason,
+            "attempts": count,
+            "blocked_hits": 0,
+            "locked_at": now_str,
+            "last_attempt": now_str,
+            "user_agent": ua,
+        }
+        await _async_save_locked_ips(hass, locked)
+        failures.pop(ip, None)
+        _LOGGER.warning(
+            "AGY Live locked out IP %s after %d failed attempts (%s)", ip, count, reason
+        )
+        return True, count
+    return False, count
 
 
 def _get_device_store(hass: HomeAssistant) -> Store:
@@ -1317,6 +1437,14 @@ class AgyLivePairClaimView(HomeAssistantView):
 
     async def post(self, request: web.Request) -> web.Response:
         hass: HomeAssistant = request.app["hass"]
+        client_ip = _get_client_ip(request)
+        ua = _short_ua(request.headers.get("User-Agent", ""))
+        if await _async_is_ip_locked(hass, client_ip, ua):
+            return web.json_response(
+                {"error": "IP locked due to repeated failed attempts. Unban in Home Assistant Antigravity Live panel."},
+                status=429,
+            )
+
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001
@@ -1330,11 +1458,25 @@ class AgyLivePairClaimView(HomeAssistantView):
         pair_codes: dict[str, dict[str, Any]] = domain_data.setdefault("pair_codes", {})
         entry = pair_codes.pop(code, None)
         if not entry or time.monotonic() > entry["expires"]:
+            locked, count = await _async_record_auth_failure(
+                hass, client_ip, "Invalid or expired pairing code", ua
+            )
+            _LOGGER.warning(
+                "AGY Live invalid pairing code (%d/%d) from %s",
+                count,
+                LOCKOUT_MAX_ATTEMPTS,
+                client_ip,
+            )
+            if locked:
+                return web.json_response(
+                    {"error": "IP locked due to repeated failed attempts. Unban in Home Assistant Antigravity Live panel."},
+                    status=429,
+                )
             return web.json_response(
                 {"error": "Invalid or expired pairing code"}, status=404
             )
 
-        ua = _short_ua(request.headers.get("User-Agent", ""))
+        _clear_auth_failures(hass, client_ip)
         now_str = dt_util.now().strftime("%Y-%m-%d %H:%M:%S")
         dev_id = secrets.token_hex(6)
         dev_token = secrets.token_urlsafe(24)
@@ -1468,6 +1610,8 @@ class AgyLiveStatusView(HomeAssistantView):
             else ""
         )
 
+        locked_ips = await _async_load_locked_ips(hass)
+
         return web.json_response(
             {
                 "gemini_key_ok": gemini_key_ok,
@@ -1478,9 +1622,101 @@ class AgyLiveStatusView(HomeAssistantView):
                 "external_url": external_url,
                 "https_ok": https_ok,
                 "agents_md_ok": agents_md_ok,
+                "locked_ip_count": len(locked_ips),
                 "install_command": install_cmd,
             }
         )
+
+
+class AgyLiveSecurityView(HomeAssistantView):
+    """List locked-out IPs and recent failed auth attempts (authenticated HA users only)."""
+
+    url = "/api/agy_live/security"
+    name = "api:agy_live:security"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        locked = await _async_load_locked_ips(hass)
+        locked_list = sorted(
+            locked.values(),
+            key=lambda x: x.get("last_attempt") or x.get("locked_at") or "",
+            reverse=True,
+        )
+
+        now_mono = time.monotonic()
+        failures: dict[str, dict[str, Any]] = hass.data.setdefault(DOMAIN, {}).setdefault(
+            "failed_attempts", {}
+        )
+        recent_list: list[dict[str, Any]] = []
+        for ip in list(failures.keys()):
+            rec = failures[ip]
+            recent_ts = [t for t in rec.get("timestamps", []) if (now_mono - t) <= LOCKOUT_WINDOW_SECONDS]
+            if not recent_ts:
+                failures.pop(ip, None)
+                continue
+            rec["timestamps"] = recent_ts
+            recent_list.append(
+                {
+                    "ip": ip,
+                    "attempts": len(recent_ts),
+                    "reason": rec.get("reason", ""),
+                    "last_attempt": rec.get("last_attempt", ""),
+                    "user_agent": rec.get("user_agent", ""),
+                }
+            )
+        recent_list.sort(key=lambda x: x.get("last_attempt", ""), reverse=True)
+
+        return web.json_response(
+            {
+                "max_attempts": LOCKOUT_MAX_ATTEMPTS,
+                "window_minutes": LOCKOUT_WINDOW_SECONDS // 60,
+                "locked_ips": locked_list,
+                "recent_failures": recent_list,
+            }
+        )
+
+
+class AgyLiveSecurityUnbanView(HomeAssistantView):
+    """Unban one or all locked-out IPs and clear failure counters (authenticated HA users only)."""
+
+    url = "/api/agy_live/security/unban"
+    name = "api:agy_live:security_unban"
+    requires_auth = True
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"error": "Invalid JSON body"}, status=400)
+
+        locked = await _async_load_locked_ips(hass)
+        failures: dict[str, dict[str, Any]] = hass.data.setdefault(DOMAIN, {}).setdefault(
+            "failed_attempts", {}
+        )
+
+        if body.get("all"):
+            count = len(locked)
+            locked.clear()
+            failures.clear()
+            await _async_save_locked_ips(hass, locked)
+            _LOGGER.info("Cleared all %d AGY Live IP lockouts and recent failures", count)
+            return web.json_response({"status": "cleared", "unbanned_count": count})
+
+        ip = str(body.get("ip", "")).strip()
+        if not ip:
+            return web.json_response({"error": "Missing ip or all flag"}, status=400)
+
+        removed = locked.pop(ip, None)
+        cleared_recent = failures.pop(ip, None)
+        if removed is not None:
+            await _async_save_locked_ips(hass, locked)
+            _LOGGER.info("Unbanned AGY Live IP %s", ip)
+            return web.json_response({"status": "unbanned", "ip": ip})
+        if cleared_recent is not None:
+            return web.json_response({"status": "cleared_recent", "ip": ip})
+        return web.json_response({"error": "IP not found"}, status=404)
 
 
 def async_register_live_views(hass: HomeAssistant) -> None:
@@ -1493,6 +1729,8 @@ def async_register_live_views(hass: HomeAssistant) -> None:
     hass.http.register_view(AgyLiveIconView())
     hass.http.register_view(AgyLivePanelJsView())
     hass.http.register_view(AgyLiveStatusView())
+    hass.http.register_view(AgyLiveSecurityView())
+    hass.http.register_view(AgyLiveSecurityUnbanView())
     hass.http.register_view(AgyLivePairCreateView())
     hass.http.register_view(AgyLivePairClaimView())
     hass.http.register_view(AgyLiveDevicesView())

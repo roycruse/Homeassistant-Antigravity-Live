@@ -529,6 +529,18 @@ class AgyLivePanel extends HTMLElement {
           </div>
           <div id="devicesList"><p style="margin:0;">Loading paired devices...</p></div>
         </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;">
+            <h1 style="font-size:20px;margin:0;">Security &amp; IP Lockouts</h1>
+            <div style="display:flex;gap:8px;">
+              <button id="unbanAllBtn" class="danger" style="display:none;padding:8px 14px;font-size:13px;">Clear All</button>
+              <button id="refreshSecurityBtn" class="secondary" style="padding:8px 14px;font-size:13px;">Refresh</button>
+            </div>
+          </div>
+          <p id="securitySub" style="font-size:13px;margin-bottom:12px;">Automatically locks out any IP after 5 failed WebSocket or pairing attempts within 15 minutes. Authenticated Home Assistant sessions can always view and remove lockouts here.</p>
+          <div id="securityList"><p style="margin:0;">Loading security status...</p></div>
+        </div>
       </div>
       </div>
     `;
@@ -539,12 +551,84 @@ class AgyLivePanel extends HTMLElement {
     this._syncMenuButton();
     this.shadowRoot.getElementById("refreshStatusBtn").addEventListener("click", () => this._loadStatus());
     this.shadowRoot.getElementById("refreshDevicesBtn").addEventListener("click", () => this._loadDevices());
+    this.shadowRoot.getElementById("refreshSecurityBtn").addEventListener("click", () => this._loadSecurity());
+    this.shadowRoot.getElementById("unbanAllBtn").addEventListener("click", () => this._unbanIp(null, true));
     this.shadowRoot.getElementById("copyCmdBtn").addEventListener("click", () => this._copyText(this._installCmd, "copyCmdBtn", "Copy Setup Command"));
     this.shadowRoot.getElementById("genBtn").addEventListener("click", () => this._generate());
     this.shadowRoot.getElementById("openLocalBtn").addEventListener("click", () => this._openLocal());
     this.shadowRoot.getElementById("copyBtn").addEventListener("click", () => this._copyText(this._currentUrl, "copyBtn", "Copy Pairing Link"));
     this._loadStatus();
     this._loadDevices();
+    this._loadSecurity();
+  }
+
+  async _loadSecurity() {
+    const list = this.shadowRoot.getElementById("securityList");
+    const sub = this.shadowRoot.getElementById("securitySub");
+    const clearAllBtn = this.shadowRoot.getElementById("unbanAllBtn");
+    try {
+      const res = await this._hass.callApi("GET", "agy_live/security");
+      const maxAtt = res.max_attempts || 5;
+      const winMin = res.window_minutes || 15;
+      sub.textContent = `Automatically locks out any IP after ${maxAtt} failed WebSocket or pairing attempts within ${winMin} minutes. Authenticated Home Assistant sessions can always view and remove lockouts here.`;
+
+      const locked = res.locked_ips || [];
+      const recent = res.recent_failures || [];
+      clearAllBtn.style.display = locked.length || recent.length ? "inline-block" : "none";
+
+      if (!locked.length && !recent.length) {
+        list.innerHTML = `<div class="pill"><span class="dot ok"></span><div><div class="pill-label">All clear</div><div class="pill-sub">No locked-out IPs or recent failed auth attempts.</div></div></div>`;
+        return;
+      }
+
+      const rows = [];
+      locked.forEach((item) => {
+        const hits = item.blocked_hits ? ` • ${item.blocked_hits} blocked` : "";
+        rows.push(`
+          <div class="dev-row" style="border:1px solid rgba(239,83,80,0.4);">
+            <div>
+              <div class="dev-name">🔒 ${this._esc(item.ip)}</div>
+              <div class="dev-meta">${this._esc(item.reason)} • ${item.attempts} failed${hits} • Locked: ${this._esc(item.locked_at)} • ${this._esc(item.user_agent || "Unknown client")}</div>
+            </div>
+            <button class="primary" style="padding:8px 14px;font-size:13px;" data-unban="${this._esc(item.ip)}">Unban</button>
+          </div>`);
+      });
+      recent.forEach((item) => {
+        rows.push(`
+          <div class="dev-row" style="border:1px solid rgba(255,179,0,0.35);">
+            <div>
+              <div class="dev-name">⚠️ ${this._esc(item.ip)} (${item.attempts}/${maxAtt} failed)</div>
+              <div class="dev-meta">${this._esc(item.reason)} • Last: ${this._esc(item.last_attempt)} • ${this._esc(item.user_agent || "Unknown client")}</div>
+            </div>
+            <button class="secondary" style="padding:8px 14px;font-size:13px;" data-unban="${this._esc(item.ip)}">Clear</button>
+          </div>`);
+      });
+
+      list.innerHTML = rows.join("");
+      list.querySelectorAll("[data-unban]").forEach((btn) => {
+        btn.addEventListener("click", () => this._unbanIp(btn.getAttribute("data-unban"), false, btn));
+      });
+    } catch (err) {
+      list.innerHTML = `<div class="error">Failed to load security status: ${this._esc(err?.message || String(err))}</div>`;
+    }
+  }
+
+  async _unbanIp(ip, all, btn) {
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Working...";
+    }
+    try {
+      const payload = all ? { all: true } : { ip };
+      await this._hass.callApi("POST", "agy_live/security/unban", payload);
+      await Promise.all([this._loadSecurity(), this._loadStatus()]);
+    } catch (err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Unban";
+      }
+      alert("Failed to update lockout: " + (err?.message || err));
+    }
   }
 
   async _loadDevices() {
@@ -625,6 +709,16 @@ class AgyLivePanel extends HTMLElement {
           label: "Project Memory (AGENTS.md)",
           sub: s.agents_md_ok ? "Loaded from /config/AGENTS.md" : "Optional — create /config/AGENTS.md for memory",
         },
+        ...(s.locked_ip_count > 0
+          ? [
+              {
+                ok: false,
+                warn: true,
+                label: `IP Lockouts (${s.locked_ip_count})`,
+                sub: "Review or unban in Security card below",
+              },
+            ]
+          : []),
       ];
       grid.innerHTML = items
         .map(

@@ -5,6 +5,17 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.5.0] - 2026-12-08
+
+### Added
+- **Per-IP Brute-Force Lockout & Sidebar Management Panel (`live.py`, `www/panel.js`):**
+  - Automatically tracks failed authentication attempts on `/api/agy_live/ws` and `/api/agy_live/pair/claim` per client IP (resolved via Home Assistant's trusted-proxy `request.remote`). After **5 failed attempts within 15 minutes**, locks out the offending IP with `HTTP 429` and persists lockouts in `.storage/agy_conversation.security`.
+  - Added authenticated `GET /api/agy_live/security` and `POST /api/agy_live/security/unban` endpoints (never blocked by AGY Live lockouts, so authenticated Home Assistant admins can always recover).
+  - Added a **Security & IP Lockouts** card to the **Antigravity Live** Home Assistant sidebar panel displaying locked-out IPs, blocked hit counts, recent non-locked failed attempts, one-click **Unban** / **Clear** buttons, a **Clear All** action, and a top health-card alert badge whenever lockouts are active.
+
+### Security
+- **Private Camera & Screenshot Uploads (`live.py`):** Moved uploaded images and live camera snapshots out of `/config/www/agy_uploads/latest.jpg` (which Home Assistant served unauthenticated at `/local/agy_uploads/latest.jpg`) into private `/config/agy_uploads/latest.jpg`, keeping them 100% readable by Antigravity on disk while completely blocking unauthenticated HTTP access.
+
 ## [1.4.8] - 2026-12-08
 
 ### Improved
