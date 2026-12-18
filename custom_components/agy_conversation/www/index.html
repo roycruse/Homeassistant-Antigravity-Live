@@ -50,6 +50,30 @@
     .header-actions {
       display: flex; align-items: center; gap: 8px;
     }
+    .model-chip {
+      height: 40px; padding: 0 10px; border-radius: 12px; cursor: pointer;
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
+      max-width: 150px; white-space: nowrap; overflow: hidden;
+      transition: background 0.3s, border-color 0.3s;
+    }
+    .model-chip .mc-name { overflow: hidden; text-overflow: ellipsis; }
+    .model-chip .mc-pct { opacity: 0.85; font-variant-numeric: tabular-nums; }
+    .model-chip.amber { border-color: #f59e0b; background: rgba(245, 158, 11, 0.16); color: #fde68a; }
+    .model-chip.red { border-color: var(--red); background: rgba(248, 113, 113, 0.2); color: #fecaca; }
+    .model-chip.flash { animation: mcflash 0.6s ease-in-out 4; }
+    @keyframes mcflash { 50% { background: rgba(96, 165, 250, 0.45); border-color: #60a5fa; } }
+    .quota-box { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+    .quota-group-title { font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; }
+    .quota-row { display: grid; grid-template-columns: 62px 1fr 40px; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+    .quota-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,0.08); overflow: hidden; }
+    .quota-fill { height: 100%; border-radius: 4px; background: var(--green); transition: width 0.4s; }
+    .quota-fill.amber { background: #f59e0b; }
+    .quota-fill.red { background: var(--red); }
+    .quota-reset { grid-column: 2 / 4; font-size: 11px; margin-top: -4px; opacity: 0.8; }
+    .quota-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+    .quota-meta button { background: none; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
+    .model-hint { font-size: 11px; color: var(--muted); }
     .icon-btn {
       position: relative;
       background: var(--surface); border: 1px solid var(--border); color: var(--text);
@@ -505,6 +529,9 @@
         <span class="timer" id="timer">00:00</span>
       </div>
       <div class="header-actions">
+        <button class="model-chip" id="modelChip" title="Antigravity model &amp; quota" aria-label="Antigravity model and quota" style="display:none">
+          <span class="mc-name" id="modelChipName">…</span><span class="mc-pct" id="modelChipPct"></span>
+        </button>
         <button class="icon-btn" id="speakerBtn" title="Speaker: Auto (voice=on, text=silent)" aria-label="Toggle speaker playback">
           <span id="speakerIcon"></span>
           <span class="speaker-badge" id="speakerBadge">A</span>
@@ -585,8 +612,15 @@
           <option value="auto">Auto-detect</option>
         </select>
       </div>
+      <div class="field" id="agyModelField">
+        <label>Antigravity Model</label>
+        <select id="agyModelSelect"><option value="auto">Auto — Gemini 4 Neon, Claude on quota limit</option></select>
+        <div class="model-hint" id="agyModelHint">Applies instantly to Antigravity requests (not the live voice).</div>
+        <div class="quota-box" id="quotaBox"><div class="model-hint">Loading quota…</div></div>
+        <div class="quota-meta"><span id="quotaUpdated"></span><button type="button" id="quotaRefresh">↻ Refresh</button></div>
+      </div>
       <div class="field">
-        <label>Live Model</label>
+        <label>Live Voice Model</label>
         <select id="modelSelect">
           <option value="models/gemini-4-live">Gemini 4 Live (Recommended)</option>
           <option value="models/gemini-3.1-flash-live-preview">Gemini 3.1 Flash Live</option>
@@ -997,6 +1031,7 @@
         transcriptEl.scrollTop = transcriptEl.scrollHeight;
       }
 
+      window.agyAppendNote = (t) => appendTranscript("tool", t);
       function appendTranscript(kind, text, replace) {
         if (kind === "tool") {
           currentUserBubble = null;
@@ -2008,6 +2043,7 @@
               }
               setTypingSteps(msg.steps);
             } else if (msg.type === "tool_end") {
+              if (msg.name === "ask_antigravity") window.dispatchEvent(new CustomEvent("agy-antigravity-done"));
               activeToolsCount = Math.max(0, activeToolsCount - 1);
               if (activeToolsCount === 0) {
                 if (msg.direct_delivery) {
@@ -2411,6 +2447,147 @@
           startCall();
         }
       })();
+    })();
+  </script>
+
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const chip = $("modelChip"), chipName = $("modelChipName"), chipPct = $("modelChipPct");
+      const sel = $("agyModelSelect"), box = $("quotaBox"), upd = $("quotaUpdated"), hint = $("agyModelHint");
+      const tok = () => localStorage.getItem("agy_live_token") || "";
+      let lastActive = null, modelsLoaded = false, lastUsage = null;
+
+      const shortName = (n) => (n || "").replace("Claude ", "").replace("Gemini 4 ", "").replace(/ \((\w+)\)/, " $1");
+      const groupFor = (id) => /^(claude|gpt)/i.test(id || "") ? 1 : 0;
+      const fmtReset = (iso) => {
+        if (!iso) return "";
+        const d = new Date(iso), ms = d - Date.now();
+        if (ms <= 0) return "resetting now";
+        const h = Math.floor(ms / 3600000), m = Math.round((ms % 3600000) / 60000);
+        const rel = h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${m}m` : `${m}m`;
+        return `resets in ${rel} (${d.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })})`;
+      };
+      const lvl = (f) => f == null ? "" : f <= 0.02 ? "red" : f < 0.25 ? "amber" : "";
+      const effective = (g) => {
+        const vals = (g?.buckets || []).map((b) => b.remaining).filter((v) => typeof v === "number");
+        return vals.length ? Math.min(...vals) : null;
+      };
+
+      async function api(path, opts) {
+        const sep = path.includes("?") ? "&" : "?";
+        const r = await fetch(path + sep + "token=" + encodeURIComponent(tok()), opts);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || r.status);
+        return j;
+      }
+
+      function renderStatus(st) {
+        if (!st || !st.active) return;
+        chip.style.display = "flex";
+        chipName.textContent = (st.fallback_active ? "⚠ " : "") + shortName(st.active_name || st.active);
+        const g = lastUsage?.groups?.[groupFor(st.active)];
+        const f = effective(g);
+        chipPct.textContent = f == null ? "" : `· ${Math.round(f * 100)}%`;
+        chip.classList.remove("amber", "red");
+        const l = st.fallback_active && !lvl(f) ? "amber" : lvl(f);
+        if (l) chip.classList.add(l);
+        chip.title = `Antigravity: ${st.active_name || st.active}` + (st.fallback_active ? ` (quota fallback until ${new Date(st.fallback_until * 1000).toLocaleString()})` : "");
+        if (sel && modelsLoaded && document.activeElement !== sel) sel.value = st.pref || "auto";
+        if (hint) hint.textContent = st.fallback_active
+          ? `Quota fallback active: using ${st.active_name} until ${new Date(st.fallback_until * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}.`
+          : `Using ${st.active_name}. Applies instantly to Antigravity requests (not the live voice).`;
+        if (lastActive && lastActive !== st.active) {
+          chip.classList.remove("flash"); void chip.offsetWidth; chip.classList.add("flash");
+          if (window.agyAppendNote) window.agyAppendNote(st.fallback_active
+            ? `🔀 Quota limit hit — Antigravity switched to ${st.active_name}`
+            : `🔀 Antigravity now using ${st.active_name}`);
+        }
+        lastActive = st.active;
+      }
+
+      function renderUsage(u) {
+        if (!u || !u.groups) { box.innerHTML = '<div class="model-hint">Quota unavailable.</div>'; return; }
+        lastUsage = u;
+        box.innerHTML = "";
+        u.groups.forEach((g) => {
+          const wrap = document.createElement("div");
+          const title = document.createElement("div");
+          title.className = "quota-group-title";
+          title.textContent = (g.name || "").replace(" Models", "").replace(" models", "");
+          wrap.appendChild(title);
+          (g.buckets || []).forEach((b) => {
+            const row = document.createElement("div");
+            row.className = "quota-row";
+            const isNum = typeof b.remaining === "number";
+            const pct = isNum ? Math.round(b.remaining * 100) : null;
+            row.innerHTML = `<span>${b.window === "weekly" ? "Weekly" : b.window === "5h" ? "5-hour" : b.window}</span>
+              <div class="quota-bar"><div class="quota-fill ${lvl(b.remaining)}" style="width:${isNum ? pct : 0}%"></div></div>
+              <span>${isNum ? pct + "%" : "—"}</span>`;
+            row.title = b.description || "";
+            const rs = document.createElement("div");
+            rs.className = "quota-reset";
+            rs.textContent = b.reset_time ? fmtReset(b.reset_time) : (isNum ? "not currently applied" : "");
+            row.appendChild(rs);
+            wrap.appendChild(row);
+          });
+          box.appendChild(wrap);
+        });
+        upd.textContent = "Updated " + new Date((u.fetched || Date.now() / 1000) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      }
+
+      async function loadModels() {
+        try {
+          const j = await api("/api/agy_live/model_info?what=models");
+          const groups = { Gemini: [], Orchestrator: [], Claude: [], Other: [] };
+          (j.models || []).forEach((m) => {
+            const k = /^Orchestrator/.test(m.name) ? "Orchestrator" : /^Gemini/.test(m.name) ? "Gemini" : /^Claude/.test(m.name) ? "Claude" : "Other";
+            groups[k].push(m);
+          });
+          sel.innerHTML = '<option value="auto">Auto — Gemini 4 Neon, Claude on quota limit</option>';
+          Object.entries(groups).forEach(([k, arr]) => {
+            if (!arr.length) return;
+            const og = document.createElement("optgroup");
+            og.label = k === "Orchestrator" ? "Orchestrator (uses quota much faster)" : k;
+            arr.forEach((m) => { const o = document.createElement("option"); o.value = m.id; o.textContent = m.name; og.appendChild(o); });
+            sel.appendChild(og);
+          });
+          modelsLoaded = true;
+          sel.value = j.pref || "auto";
+          renderStatus(j);
+        } catch (e) { hint.textContent = "Could not load models: " + e.message; }
+      }
+
+      async function refresh(force) {
+        if (!tok()) return;
+        try {
+          const j = await api("/api/agy_live/model_info?what=usage" + (force ? "&force=1" : ""));
+          renderUsage(j.usage);
+          renderStatus(j);
+        } catch (e) { upd.textContent = "Quota error: " + e.message; }
+      }
+
+      sel.addEventListener("change", async () => {
+        try {
+          const j = await api("/api/agy_live/model", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: sel.value, clear_fallback: sel.value === "auto" ? false : true }),
+          });
+          renderStatus(j);
+        } catch (e) { hint.textContent = "Could not set model: " + e.message; }
+      });
+      $("quotaRefresh").addEventListener("click", () => refresh(true));
+      chip.addEventListener("click", () => {
+        $("settingsBtn").click();
+        setTimeout(() => $("agyModelField")?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+        refresh(true);
+      });
+      $("settingsBtn").addEventListener("click", () => refresh(false));
+      window.addEventListener("agy-antigravity-done", () => setTimeout(() => refresh(true), 800));
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(false); });
+
+      (async () => { if (!tok()) return; await loadModels(); await refresh(false); })();
+      setInterval(() => { if (!document.hidden) refresh(false); }, 120000);
     })();
   </script>
 </body>

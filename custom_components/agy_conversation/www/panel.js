@@ -523,6 +523,16 @@ class AgyLivePanel extends HTMLElement {
         </div>
 
         <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;">
+            <h1 style="font-size:20px;margin:0;">Antigravity Model &amp; Quota</h1>
+            <button id="refreshQuotaBtn" class="secondary" style="padding:8px 14px;font-size:13px;">Refresh</button>
+          </div>
+          <select id="agyModelSel" style="width:100%;padding:10px;border-radius:10px;font-size:14px;margin-bottom:6px;"><option value="auto">Auto — Gemini 4 Neon, Claude on quota limit</option></select>
+          <p id="agyModelInfo" style="font-size:13px;margin:0 0 12px;">Loading…</p>
+          <div id="quotaList"><p style="margin:0;">Loading quota…</p></div>
+        </div>
+
+        <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
             <h1 style="font-size:20px;margin:0;">Paired Devices</h1>
             <button id="refreshDevicesBtn" class="secondary" style="padding:8px 14px;font-size:13px;">Refresh</button>
@@ -557,9 +567,75 @@ class AgyLivePanel extends HTMLElement {
     this.shadowRoot.getElementById("genBtn").addEventListener("click", () => this._generate());
     this.shadowRoot.getElementById("openLocalBtn").addEventListener("click", () => this._openLocal());
     this.shadowRoot.getElementById("copyBtn").addEventListener("click", () => this._copyText(this._currentUrl, "copyBtn", "Copy Pairing Link"));
+    this.shadowRoot.getElementById("refreshQuotaBtn").addEventListener("click", () => this._loadQuota(true));
+    this.shadowRoot.getElementById("agyModelSel").addEventListener("change", (e) => this._setModel(e.target.value));
     this._loadStatus();
     this._loadDevices();
     this._loadSecurity();
+    this._loadModels();
+  }
+
+  async _loadModels() {
+    const sel = this.shadowRoot.getElementById("agyModelSel");
+    try {
+      const j = await this._hass.callApi("GET", "agy_live/model_info?what=models");
+      sel.innerHTML = '<option value="auto">Auto — Gemini 4 Neon, Claude on quota limit</option>';
+      (j.models || []).forEach((m) => {
+        const o = document.createElement("option");
+        o.value = m.id;
+        o.textContent = m.name + (/^Orchestrator/.test(m.name) ? " — uses quota faster" : "");
+        sel.appendChild(o);
+      });
+      sel.value = j.pref || "auto";
+    } catch (e) {
+      this.shadowRoot.getElementById("agyModelInfo").textContent = "Could not load models: " + (e.body?.error || e.message || e);
+    }
+    this._loadQuota(false);
+  }
+
+  async _setModel(model) {
+    try {
+      const j = await this._hass.callApi("POST", "agy_live/model", { model, clear_fallback: model !== "auto" });
+      this._renderModelInfo(j);
+    } catch (e) {
+      this.shadowRoot.getElementById("agyModelInfo").textContent = "Could not set model: " + (e.body?.error || e.message || e);
+    }
+  }
+
+  _renderModelInfo(j) {
+    const el = this.shadowRoot.getElementById("agyModelInfo");
+    if (!j || !j.active) return;
+    const until = j.fallback_until ? new Date(j.fallback_until * 1000).toLocaleString() : "";
+    el.textContent = j.fallback_active
+      ? `⚠ Quota fallback active — using ${j.active_name} until ${until}.`
+      : `Active: ${j.active_name}.`;
+  }
+
+  async _loadQuota(force) {
+    const list = this.shadowRoot.getElementById("quotaList");
+    try {
+      const j = await this._hass.callApi("GET", "agy_live/model_info?what=usage" + (force ? "&force=1" : ""));
+      this._renderModelInfo(j);
+      const groups = j.usage?.groups || [];
+      if (!groups.length) { list.innerHTML = '<p style="margin:0;">Quota unavailable.</p>'; return; }
+      list.innerHTML = groups.map((g) => {
+        const rows = (g.buckets || []).map((b) => {
+          const isNum = typeof b.remaining === "number";
+          const pct = isNum ? Math.round(b.remaining * 100) : null;
+          const col = !isNum ? "#64748b" : b.remaining <= 0.02 ? "#f87171" : b.remaining < 0.25 ? "#f59e0b" : "#34d399";
+          const reset = b.reset_time ? "resets " + new Date(b.reset_time).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : (isNum ? "not currently applied" : "");
+          const label = b.window === "weekly" ? "Weekly" : b.window === "5h" ? "5-hour" : b.window;
+          return `<div style="display:grid;grid-template-columns:70px 1fr 48px;gap:10px;align-items:center;font-size:13px;margin:6px 0 2px;">
+            <span>${label}</span>
+            <div style="height:10px;border-radius:5px;background:rgba(127,127,127,0.2);overflow:hidden;"><div style="height:100%;width:${isNum ? pct : 0}%;background:${col};"></div></div>
+            <span style="text-align:right;">${isNum ? pct + "%" : "—"}</span></div>
+            <div style="font-size:11px;opacity:0.7;margin-left:80px;">${reset}</div>`;
+        }).join("");
+        return `<div style="margin-bottom:10px;"><div style="font-weight:600;font-size:14px;">${(g.name || "").replace(/ models$/i, "")}</div>${rows}</div>`;
+      }).join("");
+    } catch (e) {
+      list.innerHTML = `<p style="margin:0;">Quota error: ${e.body?.error || e.message || e}</p>`;
+    }
   }
 
   async _loadSecurity() {

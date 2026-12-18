@@ -1674,6 +1674,81 @@ class AgyLiveDeviceRevokeView(HomeAssistantView):
         return web.json_response({"status": "revoked", "id": dev_id})
 
 
+async def _async_live_token_ok(hass: HomeAssistant, request: web.Request, token: str) -> bool:
+    """Accept HA-authenticated users, the bridge token, or a paired device token."""
+    if request.get("ha_authenticated"):
+        return True
+    client_ip = _get_client_ip(request)
+    client_ua = _short_ua(request.headers.get("User-Agent", ""))
+    if await _async_is_ip_locked(hass, client_ip, client_ua):
+        return False
+    _, expected = _get_bridge_config(hass)
+    token = (token or "").strip()
+    ok = bool(expected and token and hmac.compare_digest(token, expected))
+    if not ok and token:
+        ok = (await _async_match_device_token(hass, token)) is not None
+    if not ok:
+        await _async_record_auth_failure(hass, client_ip, "Invalid model API token", client_ua)
+    return ok
+
+
+async def _async_bridge_call(hass: HomeAssistant, method: str, path: str, payload: dict[str, Any] | None = None) -> web.Response:
+    bridge_url, bridge_token = _get_bridge_config(hass)
+    session = async_get_clientsession(hass)
+    try:
+        async with session.request(
+            method,
+            f"{bridge_url.rstrip('/')}{path}",
+            json=payload,
+            headers={"Authorization": f"Bearer {bridge_token}"},
+            timeout=aiohttp.ClientTimeout(total=45),
+        ) as resp:
+            data = await resp.json(content_type=None)
+            return web.json_response(data, status=resp.status, headers={"Cache-Control": "no-store"})
+    except Exception as err:  # noqa: BLE001
+        return web.json_response({"status": "error", "error": f"bridge unreachable: {err}"}, status=502)
+
+
+class AgyLiveModelInfoView(HomeAssistantView):
+    """Return available AGY models, active model and quota usage."""
+
+    url = "/api/agy_live/model_info"
+    name = "api:agy_live:model_info"
+    requires_auth = False
+
+    async def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        if not await _async_live_token_ok(hass, request, request.query.get("token", "")):
+            return web.json_response({"status": "error", "error": "unauthorized"}, status=401)
+        what = request.query.get("what", "usage")
+        if what == "models":
+            return await _async_bridge_call(hass, "GET", "/models")
+        force = "?force=1" if request.query.get("force") == "1" else ""
+        return await _async_bridge_call(hass, "GET", f"/usage{force}")
+
+
+class AgyLiveModelSetView(HomeAssistantView):
+    """Set the AGY bridge model preference."""
+
+    url = "/api/agy_live/model"
+    name = "api:agy_live:model"
+    requires_auth = False
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        token = str(body.get("token") or request.query.get("token", ""))
+        if not await _async_live_token_ok(hass, request, token):
+            return web.json_response({"status": "error", "error": "unauthorized"}, status=401)
+        return await _async_bridge_call(
+            hass, "POST", "/model",
+            {"model": str(body.get("model") or "auto"), "clear_fallback": bool(body.get("clear_fallback"))},
+        )
+
+
 class AgyLiveStatusView(HomeAssistantView):
     """Return live health checks and pre-filled bridge setup command (authenticated HA users only)."""
 
@@ -1850,5 +1925,7 @@ def async_register_live_views(hass: HomeAssistant) -> None:
     hass.http.register_view(AgyLiveDevicesView())
     hass.http.register_view(AgyLiveDeviceRevokeView())
     hass.http.register_view(AgyLiveWebSocketView())
+    hass.http.register_view(AgyLiveModelInfoView())
+    hass.http.register_view(AgyLiveModelSetView())
     domain_data["live_views_registered"] = True
     _LOGGER.info("Registered Home Assistant Antigravity Live views at /agy-live and /api/agy_live/ws")

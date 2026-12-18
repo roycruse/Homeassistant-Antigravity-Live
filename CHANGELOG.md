@@ -5,6 +5,21 @@ All notable changes to **Home Assistant Antigravity Live** will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [1.7.0] - 2026-12-18
+
+### Added
+- **In-App Antigravity Model Selector & Live Quota Readout (`bridge/server.py`, `live.py`, `www/index.html`, `www/panel.js`):**
+  - Added `GET /models`, `GET /usage` (wrapping `agy usage --json` with a 60-second cache), and `GET`/`POST /model` endpoints on the local AGY bridge, persisting model preference in `model_pref.json` (default `auto`: Gemini 4 Neon High with automatic Claude Opus 5.5 Medium quota fallback).
+  - Added authenticated Home Assistant relay endpoints `/api/agy_live/model_info` and `/api/agy_live/model` (supporting HA auth, bridge token, or paired device token).
+  - Added a live top-bar model & quota status chip (amber/red warning states, flashes with a chat notice on model switch) and an **Antigravity Model** section with live quota bars in Settings (renaming the existing voice selector to **Live Voice Model**).
+  - Added an **Antigravity Model & Quota** management card to the Home Assistant sidebar panel.
+- **Automatic Quota Fallback to Claude (`bridge/server.py`):**
+  - Automatically detects Gemini quota / `HTTP 429` / `RESOURCE_EXHAUSTED` errors, pins fallback state in `quota_fallback.json` (configurable via `AGY_PRIMARY_MODEL`, `AGY_QUOTA_FALLBACK_MODEL`, and `AGY_QUOTA_FALLBACK_HOURS`), retries the active turn immediately on Claude Opus 5.5 Medium, holds fallback for 3 hours or until the parsed reset window (whichever is longer), prefixes the spoken reply with a clear heads-up notice, and exposes `quota_fallback` status in `/health`.
+
+### Fixed & Improved
+- **Orchestrator Model `--effort` Compatibility (`bridge/server.py`):** Automatically inspects the active model, omits `--effort` for Orchestrator models (with automatic retry/cache fallback if any model rejects `--effort`), surfaces `exit_plan_mode` progress as `"Executing plan..."`, and reports active `model` and `effort` in `/health`.
+- **Extended Long-Task Timeouts (`bridge/server.py`, `const.py`):** Raised `SUBPROCESS_TIMEOUT` from 180 s to 600 s (10 minutes) with a 180 s stream-stall watchdog (`AGY_TIMEOUT` / `AGY_STALL_TIMEOUT`) and bumped `REQUEST_TIMEOUT` to 610 s so complex Orchestrator and multi-step tasks complete reliably.
+
 ## [1.6.1] - 2026-12-08
 
 ### Changed
